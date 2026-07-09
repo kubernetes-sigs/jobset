@@ -872,6 +872,10 @@ func (r *JobSetReconciler) resumeJob(ctx context.Context, js *jobset.JobSet, job
 	// Get name of parent replicated job and use it to look up the pod template.
 	replicatedJobName := job.Labels[jobset.ReplicatedJobNameKey]
 	replicatedJobPodTemplate := replicatedJobTemplateMap[replicatedJobName]
+	// resourcesPropagated records whether any container/initContainer resources were
+	// actually replaced below, so that unrelated update failures are not reported as
+	// resource propagation failures.
+	resourcesPropagated := false
 	if job.Labels != nil && job.Labels[jobset.ReplicatedJobNameKey] != "" {
 		// Certain fields on the Job pod template may be mutated while a JobSet is suspended,
 		// for integration with Kueue. Ensure these updates are propagated to the child Jobs
@@ -912,11 +916,73 @@ func (r *JobSetReconciler) resumeJob(ctx context.Context, js *jobset.JobSet, job
 			}
 			job.Annotations[constants.ExecutionAttemptsKey] = attemptsStr
 		}
+
+		// Container/InitContainer resources may also be mutated while the
+		// JobSet is suspended (e.g., by Kueue/DWS for right-sizing). Propagate the latest
+		// values from the ReplicatedJob's pod template to the child Job's containers,
+		// matched by container name, when the Job is resumed.
+		if features.Enabled(features.MutablePodResourcesForSuspendedJobSets) {
+			var containersChanged, initContainersChanged bool
+			job.Spec.Template.Spec.Containers, containersChanged = mergeContainerResources(
+				job.Spec.Template.Spec.Containers,
+				replicatedJobPodTemplate.Spec.Containers,
+			)
+			job.Spec.Template.Spec.InitContainers, initContainersChanged = mergeContainerResources(
+				job.Spec.Template.Spec.InitContainers,
+				replicatedJobPodTemplate.Spec.InitContainers,
+			)
+			resourcesPropagated = containersChanged || initContainersChanged
+		}
 	} else {
 		log.Error(nil, "job missing ReplicatedJobName label")
 	}
 	job.Spec.Suspend = ptr.To(false)
-	return r.Update(ctx, job)
+	if err := r.Update(ctx, job); err != nil {
+		// If container/initContainer resources were mutated while suspended, an Invalid
+		// update here likely means the Kubernetes MutablePodResourcesForSuspendedJobs
+		// feature gate is not enabled on the API server. Surface this via a Warning event
+		// rather than only retrying silently in the reconcile backoff. Routine conflicts or
+		// transient errors do not carry that meaning, so they are not reported.
+		if resourcesPropagated && apierrors.IsInvalid(err) {
+			r.Record.Eventf(js, nil, corev1.EventTypeWarning, constants.FailedResourcePropagationReason, "Reconciling",
+				"Failed to propagate mutated resources to child Job %s: %v. Ensure MutablePodResourcesForSuspendedJobs is enabled on the API server.", job.Name, err)
+		}
+		return err
+	}
+	return nil
+}
+
+// mergeContainerResources returns a copy of jobContainers where each container's
+// Resources are replaced with a deep copy of those of the container with the same
+// name in templateContainers, if one exists. This includes resources.claims references,
+// but does not modify the Pod's resourceClaims. This propagates resource mutations made to the
+// ReplicatedJob's pod template while the JobSet was suspended to the child Job's
+// containers when the Job is resumed.
+//
+// The second return value reports whether any container's resources actually
+// changed, so callers can distinguish a real resource propagation from a no-op.
+func mergeContainerResources(jobContainers, templateContainers []corev1.Container) ([]corev1.Container, bool) {
+	if len(jobContainers) == 0 {
+		return jobContainers, false
+	}
+
+	templateResourcesByName := make(map[string]corev1.ResourceRequirements, len(templateContainers))
+	for _, container := range templateContainers {
+		templateResourcesByName[container.Name] = container.Resources
+	}
+
+	changed := false
+	merged := make([]corev1.Container, len(jobContainers))
+	copy(merged, jobContainers)
+	for i := range merged {
+		if resources, exists := templateResourcesByName[merged[i].Name]; exists {
+			if !apiequality.Semantic.DeepEqual(merged[i].Resources, resources) {
+				changed = true
+			}
+			merged[i].Resources = *resources.DeepCopy()
+		}
+	}
+	return merged, changed
 }
 
 func (r *JobSetReconciler) reconcileReplicatedJobs(ctx context.Context, js *jobset.JobSet, ownedJobs *childJobs, replicatedJobStatuses []jobset.ReplicatedJobStatus, updateStatusOpts *statusUpdateOpts) error {
