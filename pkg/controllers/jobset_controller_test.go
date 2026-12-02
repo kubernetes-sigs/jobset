@@ -3034,3 +3034,220 @@ func TestDeleteSchedulingObjectsForFinishedJobSet(t *testing.T) {
 		t.Fatalf("expected podgroup to be deleted, got err=%v", err)
 	}
 }
+
+func TestMergeContainerResourcesDeepCopy(t *testing.T) {
+	template := []corev1.Container{{Name: "main", Resources: corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")},
+		Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")},
+		Claims:   []corev1.ResourceClaim{{Name: "claim"}},
+	}}}
+	original := template[0].DeepCopy()
+	job := []corev1.Container{{Name: "main"}}
+	merged, changed := mergeContainerResources(job, template)
+	require.True(t, changed)
+	replica, _ := mergeContainerResources(job, template)
+	merged[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("3")
+	merged[0].Resources.Limits[corev1.ResourceCPU] = resource.MustParse("4")
+	merged[0].Resources.Claims[0].Name = "other"
+	assert.Equal(t, *original, template[0], "template resources must not alias the result")
+	assert.Equal(t, *original, replica[0], "replicas must not share resource maps or claim slices")
+	assert.Empty(t, job[0].Resources, "the input Job must remain unchanged")
+}
+
+func TestResumeJobResourcePropagationEvents(t *testing.T) {
+	updateErr := errors.New("job update rejected")
+	tests := []struct {
+		name       string
+		enableGate bool
+		change     string
+		updateErr  error
+		wantEvent  bool
+	}{
+		{name: "changed container requests", enableGate: true, change: "requests", updateErr: updateErr, wantEvent: true},
+		{name: "changed container limits", enableGate: true, change: "limits", updateErr: updateErr, wantEvent: true},
+		{name: "changed container claim references", enableGate: true, change: "claims", updateErr: updateErr, wantEvent: true},
+		{name: "changed init container resources", enableGate: true, change: "init", updateErr: updateErr, wantEvent: true},
+		{name: "unchanged resources", enableGate: true, updateErr: updateErr},
+		{name: "gate disabled", change: "requests", updateErr: updateErr},
+		{name: "successful propagation", enableGate: true, change: "requests"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			features.SetFeatureGateDuringTest(t, features.MutablePodResourcesForSuspendedJobSets, tc.enableGate)
+			localScheme := runtime.NewScheme()
+			utilruntime.Must(batchv1.AddToScheme(localScheme))
+			js := testutils.MakeJobSet("test-jobset", "default").Obj()
+			job := testutils.MakeJob("test-job", "default").Suspend(true).
+				JobLabels(map[string]string{jobset.ReplicatedJobNameKey: "rjob"}).Obj()
+			job.Spec.Template.Spec.Containers = []corev1.Container{{Name: "main"}}
+			job.Spec.Template.Spec.InitContainers = []corev1.Container{{Name: "init"}}
+			template := job.Spec.Template.DeepCopy()
+			switch tc.change {
+			case "requests":
+				template.Spec.Containers[0].Resources.Requests = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")}
+			case "limits":
+				template.Spec.Containers[0].Resources.Limits = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")}
+			case "claims":
+				template.Spec.Containers[0].Resources.Claims = []corev1.ResourceClaim{{Name: "claim"}}
+			case "init":
+				template.Spec.InitContainers[0].Resources.Requests = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")}
+			}
+			wantTemplate := job.Spec.Template.DeepCopy()
+			if tc.enableGate {
+				wantTemplate = template
+			}
+			updateCalled := false
+			fakeClient := fake.NewClientBuilder().WithScheme(localScheme).WithObjects(job).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+						updateCalled = true
+						updated := obj.(*batchv1.Job)
+						assert.False(t, ptr.Deref(updated.Spec.Suspend, true))
+						assert.Equal(t, wantTemplate.Spec.Containers, updated.Spec.Template.Spec.Containers)
+						assert.Equal(t, wantTemplate.Spec.InitContainers, updated.Spec.Template.Spec.InitContainers)
+						if tc.updateErr != nil {
+							return tc.updateErr
+						}
+						return c.Update(ctx, obj, opts...)
+					},
+				}).Build()
+			recorder := events.NewFakeRecorder(10)
+			r := &JobSetReconciler{Client: fakeClient, Scheme: localScheme, Record: recorder}
+			err := r.resumeJob(context.Background(), js, job, map[string]corev1.PodTemplateSpec{"rjob": *template})
+			assert.ErrorIs(t, err, tc.updateErr)
+			assert.True(t, updateCalled)
+			select {
+			case event := <-recorder.Events:
+				require.True(t, tc.wantEvent, "unexpected event: %s", event)
+				assert.Contains(t, event, corev1.EventTypeWarning+" "+constants.FailedResourcePropagationReason)
+				assert.Contains(t, event, job.Name)
+				assert.Contains(t, event, updateErr.Error())
+			default:
+				assert.False(t, tc.wantEvent, "expected resource propagation warning")
+			}
+		})
+	}
+}
+
+func TestMergeContainerResources(t *testing.T) {
+	cpu1 := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")}
+	cpu2 := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")}
+	claims := []corev1.ResourceClaim{{Name: "original-claim"}}
+	updatedClaims := []corev1.ResourceClaim{{Name: "updated-claim"}}
+
+	tests := []struct {
+		name               string
+		jobContainers      []corev1.Container
+		templateContainers []corev1.Container
+		want               []corev1.Container
+		wantChanged        bool
+	}{
+		{
+			name:               "no job containers is a no-op",
+			jobContainers:      nil,
+			templateContainers: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu2}}},
+			want:               nil,
+			wantChanged:        false,
+		},
+		{
+			name: "no change when job and template resources are equal",
+			jobContainers: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+			},
+			templateContainers: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+			},
+			want: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+			},
+			wantChanged: false,
+		},
+		{
+			name: "resources updated for container matched by name",
+			jobContainers: []corev1.Container{
+				{Name: "c", Image: "image:v1", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+			},
+			templateContainers: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu2}},
+			},
+			want: []corev1.Container{
+				{Name: "c", Image: "image:v1", Resources: corev1.ResourceRequirements{Requests: cpu2}},
+			},
+			wantChanged: true,
+		},
+		{
+			name: "resource claim references are updated even when requests are unchanged",
+			jobContainers: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1, Claims: claims}},
+			},
+			templateContainers: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1, Claims: updatedClaims}},
+			},
+			want: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1, Claims: updatedClaims}},
+			},
+			wantChanged: true,
+		},
+		{
+			name:          "nil and empty resource maps and claim references are equivalent",
+			jobContainers: []corev1.Container{{Name: "c"}},
+			templateContainers: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{}, Limits: corev1.ResourceList{}, Claims: []corev1.ResourceClaim{},
+			}}},
+			want: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{}, Limits: corev1.ResourceList{}, Claims: []corev1.ResourceClaim{},
+			}}},
+			wantChanged: false,
+		},
+		{
+			name:          "equivalent resource quantities are unchanged",
+			jobContainers: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1}}},
+			templateContainers: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1000m")},
+			}}},
+			want: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1000m")},
+			}}},
+			wantChanged: false,
+		},
+		{
+			name: "container with no match in template is left unchanged",
+			jobContainers: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+			},
+			templateContainers: []corev1.Container{
+				{Name: "other", Resources: corev1.ResourceRequirements{Requests: cpu2}},
+			},
+			want: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+			},
+			wantChanged: false,
+		},
+		{
+			name: "only containers matched by name are updated, others are left as-is",
+			jobContainers: []corev1.Container{
+				{Name: "init", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+			},
+			templateContainers: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu2}},
+			},
+			want: []corev1.Container{
+				{Name: "init", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu2}},
+			},
+			wantChanged: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, changed := mergeContainerResources(tc.jobContainers, tc.templateContainers)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("mergeContainerResources() mismatch (-want +got):\n%s", diff)
+			}
+			if changed != tc.wantChanged {
+				t.Errorf("mergeContainerResources() changed = %v, want %v", changed, tc.wantChanged)
+			}
+		})
+	}
+}

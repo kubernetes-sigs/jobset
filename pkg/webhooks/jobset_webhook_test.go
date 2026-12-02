@@ -4219,6 +4219,116 @@ func TestGetJobSetNameForValidation(t *testing.T) {
 	})
 }
 
+func TestValidateUpdateContainerResources(t *testing.T) {
+	tests := []struct {
+		name       string
+		enableGate bool
+		suspended  bool
+		mutate     func(*corev1.Container, *corev1.PodSpec)
+		wantError  bool
+	}{
+		{
+			name: "requests and limits are mutable", enableGate: true, suspended: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) {
+				c.Resources.Requests[corev1.ResourceCPU] = resource.MustParse("2")
+				c.Resources.Limits[corev1.ResourceCPU] = resource.MustParse("4")
+			},
+		},
+		{
+			name: "claim references are mutable", enableGate: true, suspended: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) {
+				c.Resources.Claims = []corev1.ResourceClaim{{Name: "second"}}
+			},
+		},
+		{
+			name: "claim references can be removed", enableGate: true, suspended: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) { c.Resources.Claims = nil },
+		},
+		{
+			name: "claim references are immutable with gate disabled", suspended: true, wantError: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) {
+				c.Resources.Claims = []corev1.ResourceClaim{{Name: "second"}}
+			},
+		},
+		{
+			name: "requests are immutable with gate disabled", suspended: true, wantError: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) {
+				c.Resources.Requests[corev1.ResourceCPU] = resource.MustParse("2")
+			},
+		},
+		{
+			name: "resources are immutable while running", enableGate: true, wantError: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) {
+				c.Resources.Requests[corev1.ResourceCPU] = resource.MustParse("2")
+			},
+		},
+		{
+			name: "claim references are immutable while running", enableGate: true, wantError: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) {
+				c.Resources.Claims = []corev1.ResourceClaim{{Name: "second"}}
+			},
+		},
+		{
+			name: "image remains immutable", enableGate: true, suspended: true, wantError: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) { c.Image = "other:latest" },
+		},
+		{
+			name: "command remains immutable", enableGate: true, suspended: true, wantError: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) { c.Command = []string{"other"} },
+		},
+		{
+			name: "pod resource claim definitions remain immutable", enableGate: true, suspended: true, wantError: true,
+			mutate: func(_ *corev1.Container, pod *corev1.PodSpec) {
+				pod.ResourceClaims[0].ResourceClaimName = ptr.To("replacement")
+			},
+		},
+	}
+	for _, containerType := range []string{"container", "initContainer"} {
+		for _, tc := range tests {
+			t.Run(containerType+"/"+tc.name, func(t *testing.T) {
+				features.SetFeatureGateDuringTest(t, features.MutablePodResourcesForSuspendedJobSets, tc.enableGate)
+				old := &jobset.JobSet{
+					ObjectMeta: metav1.ObjectMeta{Name: "js"},
+					Spec: jobset.JobSetSpec{
+						Suspend:        ptr.To(tc.suspended),
+						ReplicatedJobs: []jobset.ReplicatedJob{{Name: "rjob", Replicas: 1}},
+					},
+				}
+				pod := &old.Spec.ReplicatedJobs[0].Template.Spec.Template.Spec
+				*pod = *TestPodTemplate.Spec.DeepCopy()
+				pod.ResourceClaims = []corev1.PodResourceClaim{
+					{Name: "first", ResourceClaimName: ptr.To("first-claim")},
+					{Name: "second", ResourceClaimName: ptr.To("second-claim")},
+				}
+				container := &pod.Containers[0]
+				if containerType == "initContainer" {
+					pod.InitContainers = []corev1.Container{{Name: "init", Image: "busybox:latest"}}
+					container = &pod.InitContainers[0]
+				}
+				container.Resources = corev1.ResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")},
+					Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")},
+					Claims:   []corev1.ResourceClaim{{Name: "first"}},
+				}
+				updated := old.DeepCopy()
+				updatedPod := &updated.Spec.ReplicatedJobs[0].Template.Spec.Template.Spec
+				updatedContainer := &updatedPod.Containers[0]
+				if containerType == "initContainer" {
+					updatedContainer = &updatedPod.InitContainers[0]
+				}
+				tc.mutate(updatedContainer, updatedPod)
+				webhook := &jobSetWebhook{client: fake.NewFakeClient()}
+				_, err := webhook.ValidateUpdate(context.Background(), old, updated)
+				if tc.wantError {
+					require.True(t, apierrors.IsInvalid(err), "expected invalid update, got %v", err)
+				} else {
+					require.NoError(t, err)
+				}
+			})
+		}
+	}
+}
+
 func TestValidateUpdate(t *testing.T) {
 	validObjectMeta := metav1.ObjectMeta{
 		Name: "js",
@@ -4270,13 +4380,14 @@ func TestValidateUpdate(t *testing.T) {
 		}
 	}
 	testCases := []struct {
-		name                        string
-		oldJs                       *jobset.JobSet
-		js                          *jobset.JobSet
-		want                        error
-		enableElasticJobSet         bool
-		enableActiveDeadlineSeconds bool
-		enableSchedulingAPI         bool
+		name                            string
+		oldJs                           *jobset.JobSet
+		js                              *jobset.JobSet
+		want                            error
+		enableElasticJobSet             bool
+		enableActiveDeadlineSeconds     bool
+		enableSchedulingAPI             bool
+		enableSuspendedResourceMutation bool
 	}{
 		{
 			name: "update suspend",
@@ -4789,6 +4900,353 @@ func TestValidateUpdate(t *testing.T) {
 			want: field.ErrorList{
 				field.Invalid(field.NewPath("spec").Child("replicatedJobs"), "", "field is immutable"),
 			}.ToAggregate(),
+		},
+		{
+			name: "container resource requests/limits can be updated for suspended JobSet",
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													// Updated resource requests/limits.
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("2"),
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Suspend: ptr.To(true),
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("1"),
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			enableSuspendedResourceMutation: true,
+		},
+		{
+			name: "container resource requests/limits cannot be updated for suspended JobSet when feature gate is disabled",
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													// Updated resource requests/limits.
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("2"),
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Suspend: ptr.To(true),
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("1"),
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			want: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("replicatedJobs"), "", "field is immutable"),
+			}.ToAggregate(),
+			// enableSuspendedResourceMutation intentionally left false (default) to verify the
+			// mutation is rejected when the feature gate is disabled.
+		},
+		{
+			name: "container resource requests/limits cannot be updated for running JobSet",
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													// Updated resource requests/limits.
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("2"),
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("1"),
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			want: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("replicatedJobs"), "", "field is immutable"),
+			}.ToAggregate(),
+			enableSuspendedResourceMutation: true,
+		},
+		{
+			name: "container resource claim references can be updated for suspended JobSet when feature gate is enabled",
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("1"),
+														},
+														// Select a different claim without mutating the claim itself.
+														Claims: []corev1.ResourceClaim{
+															{Name: "new-claim"},
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Suspend: ptr.To(true),
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("1"),
+														},
+														Claims: []corev1.ResourceClaim{
+															{Name: "original-claim"},
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			enableSuspendedResourceMutation: true,
+		},
+		{
+			name: "adding a container while mutating resources for suspended JobSet is not allowed",
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("2"),
+														},
+													},
+												},
+												{
+													Name: "new-sidecar",
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Suspend: ptr.To(true),
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("1"),
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			want: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("replicatedJobs"), "", "field is immutable"),
+			}.ToAggregate(),
+			enableSuspendedResourceMutation: true,
 		},
 		{
 			name: "replicated job name cannot be updated",
@@ -5533,6 +5991,7 @@ func TestValidateUpdate(t *testing.T) {
 			features.SetFeatureGateDuringTest(t, features.ElasticJobSet, tc.enableElasticJobSet)
 			features.SetFeatureGateDuringTest(t, features.JobSetActiveDeadlineSeconds, tc.enableActiveDeadlineSeconds)
 			features.SetFeatureGateDuringTest(t, features.JobSetWorkloadAwareSchedulingAPI, tc.enableSchedulingAPI)
+			features.SetFeatureGateDuringTest(t, features.MutablePodResourcesForSuspendedJobSets, tc.enableSuspendedResourceMutation)
 			newObj := tc.js.DeepCopy()
 			oldObj := tc.oldJs.DeepCopy()
 			_, err := webhook.ValidateUpdate(context.TODO(), oldObj, newObj)

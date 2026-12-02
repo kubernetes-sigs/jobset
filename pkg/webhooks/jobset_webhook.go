@@ -442,6 +442,22 @@ func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, oldJs, newJs *jobset
 
 			// Pod Scheduling Gates can be updated for batch/v1 Job: https://github.com/kubernetes/kubernetes/blob/ceb58a4dbc671b9d0a2de6d73a1616bc0c299863/pkg/apis/batch/validation/validation.go#L662
 			mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Spec.SchedulingGates = oldRJob.Template.Spec.Template.Spec.SchedulingGates
+
+			// Allow container/initContainer resources (including claim references) to be mutated while suspended,
+			// so that integrators (e.g., Kueue/DWS) can right-size Pods before the JobSet is resumed.
+			// Gated behind MutablePodResourcesForSuspendedJobSets since it relies on the Kubernetes
+			// `MutablePodResourcesForSuspendedJobs` feature gate, which is alpha (disabled by
+			// default) as of Kubernetes 1.35.
+			if features.Enabled(features.MutablePodResourcesForSuspendedJobSets) {
+				mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Spec.Containers = mungeContainerResources(
+					newRJob.Template.Spec.Template.Spec.Containers,
+					oldRJob.Template.Spec.Template.Spec.Containers,
+				)
+				mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Spec.InitContainers = mungeContainerResources(
+					newRJob.Template.Spec.Template.Spec.InitContainers,
+					oldRJob.Template.Spec.Template.Spec.InitContainers,
+				)
+			}
 		}
 	}
 
@@ -768,6 +784,31 @@ func hasVolumeMount(volumeMounts []corev1.VolumeMount, volumeMountName string) b
 		}
 	}
 	return false
+}
+
+// mungeContainerResources returns a copy of newContainers where each container's
+// Resources are replaced with those of the container with the same name in oldContainers,
+// if one exists. This permits resource mutations, including resources.claims references,
+// while suspended without bypassing immutability checks for image, command, or the
+// Pod's spec.resourceClaims.
+func mungeContainerResources(newContainers, oldContainers []corev1.Container) []corev1.Container {
+	if len(newContainers) == 0 {
+		return newContainers
+	}
+
+	oldResourcesByName := make(map[string]corev1.ResourceRequirements, len(oldContainers))
+	for _, container := range oldContainers {
+		oldResourcesByName[container.Name] = container.Resources
+	}
+
+	munged := make([]corev1.Container, len(newContainers))
+	copy(munged, newContainers)
+	for i := range munged {
+		if oldResources, exists := oldResourcesByName[munged[i].Name]; exists {
+			munged[i].Resources = *oldResources.DeepCopy()
+		}
+	}
+	return munged
 }
 
 // replicatedJobByName fetches the replicatedJob spec from the JobSet by name.
