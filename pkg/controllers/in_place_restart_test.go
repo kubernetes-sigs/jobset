@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -148,11 +149,18 @@ func TestGetMaxContainerRestartCount(t *testing.T) {
 }
 
 func TestGetInPlaceRestartAttempts(t *testing.T) {
+	now := metav1.Now()
+	terminatingPod := testutils.MakePod("pod-term", "default").
+		Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "0"}).Obj()
+	terminatingPod.DeletionTimestamp = &now
+	terminatingPod.Finalizers = []string{"jobset.sigs.k8s.io/test"}
+
 	tests := []struct {
-		name      string
-		childPods *corev1.PodList
-		want      []int32
-		wantErr   bool
+		name          string
+		childPods     *corev1.PodList
+		want          []int32
+		wantSucceeded int
+		wantErr       bool
 	}{
 		{
 			name: "pods with valid annotations",
@@ -211,6 +219,31 @@ func TestGetInPlaceRestartAttempts(t *testing.T) {
 			want: []int32{1},
 		},
 		{
+			name: "succeeded pod is counted separately",
+			childPods: &corev1.PodList{
+				Items: []corev1.Pod{
+					testutils.MakePod("pod-1", "default").
+						SetStatus(corev1.PodStatus{Phase: corev1.PodSucceeded}).
+						Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "0"}).Obj(),
+					testutils.MakePod("pod-2", "default").
+						Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "1"}).Obj(),
+				},
+			},
+			want:          []int32{1},
+			wantSucceeded: 1,
+		},
+		{
+			name: "terminating pod is skipped",
+			childPods: &corev1.PodList{
+				Items: []corev1.Pod{
+					terminatingPod,
+					testutils.MakePod("pod-2", "default").
+						Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "1"}).Obj(),
+				},
+			},
+			want: []int32{1},
+		},
+		{
 			name: "no pods",
 			childPods: &corev1.PodList{
 				Items: []corev1.Pod{},
@@ -220,13 +253,16 @@ func TestGetInPlaceRestartAttempts(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := getPodInPlaceRestartAttempts(tc.childPods)
+			got, gotSucceeded, err := getPodInPlaceRestartAttempts(tc.childPods)
 			if (err != nil) != tc.wantErr {
 				t.Errorf("getInPlaceRestartAttempts() error = %v, wantErr %v", err, tc.wantErr)
 				return
 			}
 			if diff := cmp.Diff(tc.want, got); diff != "" {
 				t.Errorf("getInPlaceRestartAttempts() mismatch (-want +got):\n%s", diff)
+			}
+			if gotSucceeded != tc.wantSucceeded {
+				t.Errorf("getInPlaceRestartAttempts() succeeded = %d, want %d", gotSucceeded, tc.wantSucceeded)
 			}
 		})
 	}
@@ -643,6 +679,28 @@ func TestReconcileInPlaceRestart(t *testing.T) {
 		t.Fatalf("failed to add jobset to scheme: %v", err)
 	}
 
+	now := metav1.Now()
+	terminatingOldPod := testutils.MakePod("pod-term", "default").
+		Labels(map[string]string{jobset.JobSetNameKey: "test-jobset"}).
+		Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "0"}).Obj()
+	terminatingOldPod.DeletionTimestamp = &now
+	terminatingOldPod.Finalizers = []string{"jobset.sigs.k8s.io/test"}
+
+	recreatedJobSet := testutils.MakeJobSet("test-jobset", "default").
+		FailurePolicy(&jobset.FailurePolicy{
+			MaxRestarts:     3,
+			RestartStrategy: jobset.InPlaceRestart,
+		}).
+		ReplicatedJob(testutils.MakeReplicatedJob("rj-1").
+			Replicas(2).
+			Job(testutils.MakeJobTemplate("job-1", "default").
+				Parallelism(1).
+				Completions(1).Obj()).Obj()).
+		SetStatus(jobset.JobSetStatus{
+			CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+		}).Obj()
+	recreatedJobSet.UID = "new-uid"
+
 	tests := []struct {
 		name             string
 		js               *jobset.JobSet
@@ -896,6 +954,324 @@ func TestReconcileInPlaceRestart(t *testing.T) {
 			wantStatus: jobset.JobSetStatus{
 				CurrentInPlaceRestartAttempt:  ptr.To[int32](1),
 				PreviousInPlaceRestartAttempt: ptr.To[int32](1),
+			},
+			wantShouldUpdate: true,
+		},
+		{
+			name: "Early PodSucceeded and sibling in-place restart lifts barrier (2 pods)",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts:     3,
+					RestartStrategy: jobset.InPlaceRestart,
+				}).
+				ReplicatedJob(testutils.MakeReplicatedJob("rj-1").
+					Replicas(2).
+					Job(testutils.MakeJobTemplate("job-1", "default").
+						Parallelism(1).
+						Completions(1).Obj()).Obj()).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+				}).Obj(),
+			pods: []corev1.Pod{
+				testutils.MakePod("pod-1", "default").
+					Labels(map[string]string{jobset.JobSetNameKey: "test-jobset"}).
+					SetStatus(corev1.PodStatus{Phase: corev1.PodSucceeded}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "0"}).Obj(),
+				testutils.MakePod("pod-2", "default").
+					Labels(map[string]string{jobset.JobSetNameKey: "test-jobset"}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "1"}).Obj(),
+			},
+			wantStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt: ptr.To[int32](1),
+			},
+			wantShouldUpdate: true,
+		},
+		{
+			name: "Early PodSucceeded with 2 active Pods out of sync sets PreviousInPlaceRestartAttempt (3 pods)",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts:     3,
+					RestartStrategy: jobset.InPlaceRestart,
+				}).
+				ReplicatedJob(testutils.MakeReplicatedJob("rj-1").
+					Replicas(3).
+					Job(testutils.MakeJobTemplate("job-1", "default").
+						Parallelism(1).
+						Completions(1).Obj()).Obj()).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+				}).Obj(),
+			pods: []corev1.Pod{
+				testutils.MakePod("pod-1", "default").
+					Labels(map[string]string{jobset.JobSetNameKey: "test-jobset"}).
+					SetStatus(corev1.PodStatus{Phase: corev1.PodSucceeded}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "0"}).Obj(),
+				testutils.MakePod("pod-2", "default").
+					Labels(map[string]string{jobset.JobSetNameKey: "test-jobset"}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "0"}).Obj(),
+				testutils.MakePod("pod-3", "default").
+					Labels(map[string]string{jobset.JobSetNameKey: "test-jobset"}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "1"}).Obj(),
+			},
+			wantStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt:  ptr.To[int32](0),
+				PreviousInPlaceRestartAttempt: ptr.To[int32](0),
+			},
+			wantShouldUpdate: true,
+		},
+		{
+			name: "Early PodSucceeded lifts barrier once remaining 2 active Pods reach attempt 1 (3 pods)",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts:     3,
+					RestartStrategy: jobset.InPlaceRestart,
+				}).
+				ReplicatedJob(testutils.MakeReplicatedJob("rj-1").
+					Replicas(3).
+					Job(testutils.MakeJobTemplate("job-1", "default").
+						Parallelism(1).
+						Completions(1).Obj()).Obj()).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt:  ptr.To[int32](0),
+					PreviousInPlaceRestartAttempt: ptr.To[int32](0),
+				}).Obj(),
+			pods: []corev1.Pod{
+				testutils.MakePod("pod-1", "default").
+					Labels(map[string]string{jobset.JobSetNameKey: "test-jobset"}).
+					SetStatus(corev1.PodStatus{Phase: corev1.PodSucceeded}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "0"}).Obj(),
+				testutils.MakePod("pod-2", "default").
+					Labels(map[string]string{jobset.JobSetNameKey: "test-jobset"}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "1"}).Obj(),
+				testutils.MakePod("pod-3", "default").
+					Labels(map[string]string{jobset.JobSetNameKey: "test-jobset"}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "1"}).Obj(),
+			},
+			wantStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt:  ptr.To[int32](1),
+				PreviousInPlaceRestartAttempt: ptr.To[int32](0),
+			},
+			wantShouldUpdate: true,
+		},
+		{
+			name: "All Pods Succeeded is a clean no-op",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts:     3,
+					RestartStrategy: jobset.InPlaceRestart,
+				}).
+				ReplicatedJob(testutils.MakeReplicatedJob("rj-1").
+					Replicas(2).
+					Job(testutils.MakeJobTemplate("job-1", "default").
+						Parallelism(1).
+						Completions(1).Obj()).Obj()).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+				}).Obj(),
+			pods: []corev1.Pod{
+				testutils.MakePod("pod-1", "default").
+					Labels(map[string]string{jobset.JobSetNameKey: "test-jobset"}).
+					SetStatus(corev1.PodStatus{Phase: corev1.PodSucceeded}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "0"}).Obj(),
+				testutils.MakePod("pod-2", "default").
+					Labels(map[string]string{jobset.JobSetNameKey: "test-jobset"}).
+					SetStatus(corev1.PodStatus{Phase: corev1.PodSucceeded}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "0"}).Obj(),
+			},
+			wantStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+			},
+			wantShouldUpdate: false,
+		},
+		{
+			name: "Terminating Pod is skipped so active Pods lift barrier",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts:     3,
+					RestartStrategy: jobset.InPlaceRestart,
+				}).
+				ReplicatedJob(testutils.MakeReplicatedJob("rj-1").
+					Replicas(2).
+					Job(testutils.MakeJobTemplate("job-1", "default").
+						Parallelism(1).
+						Completions(1).Obj()).Obj()).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+				}).Obj(),
+			pods: []corev1.Pod{
+				terminatingOldPod,
+				testutils.MakePod("pod-1", "default").
+					Labels(map[string]string{jobset.JobSetNameKey: "test-jobset"}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "1"}).Obj(),
+				testutils.MakePod("pod-2", "default").
+					Labels(map[string]string{jobset.JobSetNameKey: "test-jobset"}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "1"}).Obj(),
+			},
+			wantStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt: ptr.To[int32](1),
+			},
+			wantShouldUpdate: true,
+		},
+		{
+			name: "Stale prior-restart PodSucceeded Pod does not decrement expected active pods or prematurely lift barrier",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts:     3,
+					RestartStrategy: jobset.InPlaceRestart,
+				}).
+				ReplicatedJob(testutils.MakeReplicatedJob("rj-1").
+					Replicas(2).
+					Job(testutils.MakeJobTemplate("job-1", "default").
+						Parallelism(1).
+						Completions(1).Obj()).Obj()).
+				SetStatus(jobset.JobSetStatus{
+					Restarts:                     1,
+					CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+				}).Obj(),
+			pods: []corev1.Pod{
+				testutils.MakePod("pod-stale-succeeded", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:  "test-jobset",
+						constants.RestartsKey: "0",
+					}).
+					SetStatus(corev1.PodStatus{Phase: corev1.PodSucceeded}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "0"}).Obj(),
+				testutils.MakePod("pod-1", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:  "test-jobset",
+						constants.RestartsKey: "1",
+					}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "1"}).Obj(),
+			},
+			wantStatus: jobset.JobSetStatus{
+				Restarts:                      1,
+				CurrentInPlaceRestartAttempt:  ptr.To[int32](0),
+				PreviousInPlaceRestartAttempt: ptr.To[int32](0),
+			},
+			wantShouldUpdate: true,
+		},
+		{
+			name: "Per-Job RestartJob skips stale JobRestartAttemptKey Pod while counting current completed sibling Pod",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts:     3,
+					RestartStrategy: jobset.InPlaceRestart,
+				}).
+				ReplicatedJob(testutils.MakeReplicatedJob("rj-1").
+					Replicas(2).
+					Job(testutils.MakeJobTemplate("job-1", "default").
+						Parallelism(1).
+						Completions(1).Obj()).Obj()).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+					ReplicatedJobsStatus: []jobset.ReplicatedJobStatus{
+						{
+							Name:        "rj-1",
+							JobRestarts: []int32{0, 1},
+						},
+					},
+				}).Obj(),
+			pods: []corev1.Pod{
+				testutils.MakePod("pod-0-succeeded", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:           "test-jobset",
+						jobset.ReplicatedJobNameKey:    "rj-1",
+						jobset.JobIndexKey:             "0",
+						constants.JobRestartAttemptKey: "0",
+					}).
+					SetStatus(corev1.PodStatus{Phase: corev1.PodSucceeded}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "0"}).Obj(),
+				testutils.MakePod("pod-1-stale", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:           "test-jobset",
+						jobset.ReplicatedJobNameKey:    "rj-1",
+						jobset.JobIndexKey:             "1",
+						constants.JobRestartAttemptKey: "0",
+					}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "0"}).Obj(),
+				testutils.MakePod("pod-1-recreated", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:           "test-jobset",
+						jobset.ReplicatedJobNameKey:    "rj-1",
+						jobset.JobIndexKey:             "1",
+						constants.JobRestartAttemptKey: "1",
+					}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "1"}).Obj(),
+			},
+			wantStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt: ptr.To[int32](1),
+				ReplicatedJobsStatus: []jobset.ReplicatedJobStatus{
+					{
+						Name:        "rj-1",
+						JobRestarts: []int32{0, 1},
+					},
+				},
+			},
+			wantShouldUpdate: true,
+		},
+		{
+			name: "Stale out-of-bounds completion-index PodSucceeded Pod is skipped and does not prematurely lift barrier",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts:     3,
+					RestartStrategy: jobset.InPlaceRestart,
+				}).
+				ReplicatedJob(testutils.MakeReplicatedJob("rj-1").
+					Replicas(1).
+					Job(testutils.MakeJobTemplate("job-1", "default").
+						Parallelism(2).
+						Completions(2).Obj()).Obj()).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+				}).Obj(),
+			pods: []corev1.Pod{
+				testutils.MakePod("pod-oob-succeeded", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:        "test-jobset",
+						jobset.ReplicatedJobNameKey: "rj-1",
+					}).
+					SetStatus(corev1.PodStatus{Phase: corev1.PodSucceeded}).
+					Annotations(map[string]string{
+						batchv1.JobCompletionIndexAnnotation: "2",
+						jobset.InPlaceRestartAttemptKey:      "0",
+					}).Obj(),
+				testutils.MakePod("pod-0", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:        "test-jobset",
+						jobset.ReplicatedJobNameKey: "rj-1",
+					}).
+					Annotations(map[string]string{
+						batchv1.JobCompletionIndexAnnotation: "0",
+						jobset.InPlaceRestartAttemptKey:      "1",
+					}).Obj(),
+			},
+			wantStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt:  ptr.To[int32](0),
+				PreviousInPlaceRestartAttempt: ptr.To[int32](0),
+			},
+			wantShouldUpdate: true,
+		},
+		{
+			name: "Deleted same-name JobSet PodSucceeded Pod with mismatched UID is ignored and does not prematurely lift barrier",
+			js:   recreatedJobSet,
+			pods: []corev1.Pod{
+				testutils.MakePod("pod-old-uid-succeeded", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey: "test-jobset",
+						jobset.JobSetUIDKey:  "old-uid",
+					}).
+					SetStatus(corev1.PodStatus{Phase: corev1.PodSucceeded}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "0"}).Obj(),
+				testutils.MakePod("pod-1", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey: "test-jobset",
+						jobset.JobSetUIDKey:  "new-uid",
+					}).
+					Annotations(map[string]string{jobset.InPlaceRestartAttemptKey: "1"}).Obj(),
+			},
+			wantStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt:  ptr.To[int32](0),
+				PreviousInPlaceRestartAttempt: ptr.To[int32](0),
 			},
 			wantShouldUpdate: true,
 		},
