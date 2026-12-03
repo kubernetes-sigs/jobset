@@ -20,6 +20,7 @@ import (
 	"strconv"
 
 	"github.com/go-logr/logr"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -45,10 +46,11 @@ func (r *JobSetReconciler) reconcileInPlaceRestart(ctx context.Context, js *jobs
 		log.Error(err, "getting associated pods")
 		return err
 	}
+	currentPods := filterCurrentPods(js, associatedPods)
 
 	// Fail JobSet if any container has exceeded max restarts
 	// This is only done for handling the specific edge case of a container failing so fast that the barrier is never lifted
-	maxContainerRestartCount := getMaxContainerRestartCount(associatedPods)
+	maxContainerRestartCount := getMaxContainerRestartCount(currentPods)
 	if maxContainerRestartCount > js.Spec.FailurePolicy.MaxRestarts {
 		log.Info("Individual container restart count has exceeded max restarts, failing JobSet")
 		setJobSetFailedCondition(js, constants.ReachedMaxRestartsReason, constants.ReachedMaxRestartsMessage, updateStatusOpts)
@@ -56,7 +58,7 @@ func (r *JobSetReconciler) reconcileInPlaceRestart(ctx context.Context, js *jobs
 	}
 
 	// Extract Pod in-place restart attempts from associated Pods
-	podInPlaceRestartAttempts, err := getPodInPlaceRestartAttempts(associatedPods)
+	podInPlaceRestartAttempts, succeededPods, err := getPodInPlaceRestartAttempts(currentPods)
 	if err != nil {
 		log.Error(err, "getting Pod in-place restart attempts")
 		return err
@@ -75,11 +77,13 @@ func (r *JobSetReconciler) reconcileInPlaceRestart(ctx context.Context, js *jobs
 		log.Error(err, "getting total number of pods")
 		return err
 	}
+	// shortcut: counts existing PodSucceeded objects (misses PodSucceeded Pods already deleted by PodGC); upgrade to sum Job.Status.Succeeded when reconcileInPlaceRestart receives ownedJobs.
+	expectedActivePods := totalNumberOfPods - succeededPods
 
-	// If all associated Pods are at the same in-place restart attempt, set the current in-place restart attempt to the common value
+	// If all active associated Pods are at the same in-place restart attempt, set the current in-place restart attempt to the common value
 	// This will make the agents lift their barriers to allow the worker container to start running
 	// This is idempotent
-	if len(podInPlaceRestartAttempts) == totalNumberOfPods && allEqual(podInPlaceRestartAttempts) {
+	if expectedActivePods > 0 && len(podInPlaceRestartAttempts) == expectedActivePods && allEqual(podInPlaceRestartAttempts) {
 		updateCurrentInPlaceRestartAttempt(log, js, podInPlaceRestartAttempts, updateStatusOpts)
 		return nil
 	}
@@ -130,13 +134,83 @@ func getMaxContainerRestartCount(associatedPods *corev1.PodList) int32 {
 	return maxRestartCount
 }
 
-// getPodInPlaceRestartAttempts returns the in-place restart attempts of all pods associated with the JobSet.
-func getPodInPlaceRestartAttempts(associatedPods *corev1.PodList) ([]int32, error) {
+// filterCurrentPods returns associated Pods excluding terminating Pods, Pods from prior restarts, and out-of-bounds completion indices.
+func filterCurrentPods(js *jobset.JobSet, associatedPods *corev1.PodList) *corev1.PodList {
+	completionsByRJob := make(map[string]*int32, len(js.Spec.ReplicatedJobs))
+	for i := range js.Spec.ReplicatedJobs {
+		rjob := &js.Spec.ReplicatedJobs[i]
+		completionsByRJob[rjob.Name] = rjob.Template.Spec.Completions
+	}
+	jobRestartsByRJob := make(map[string][]int32, len(js.Status.ReplicatedJobsStatus))
+	for i := range js.Status.ReplicatedJobsStatus {
+		rjs := &js.Status.ReplicatedJobsStatus[i]
+		jobRestartsByRJob[rjs.Name] = rjs.JobRestarts
+	}
+
+	n := 0
+	for i := range associatedPods.Items {
+		if isCurrentPod(js, &associatedPods.Items[i], completionsByRJob, jobRestartsByRJob) {
+			if n != i {
+				associatedPods.Items[n] = associatedPods.Items[i]
+			}
+			n++
+		}
+	}
+	return &corev1.PodList{Items: associatedPods.Items[:n]}
+}
+
+func isCurrentPod(js *jobset.JobSet, pod *corev1.Pod, completionsByRJob map[string]*int32, jobRestartsByRJob map[string][]int32) bool {
+	if !pod.DeletionTimestamp.IsZero() {
+		return false
+	}
+	if js.UID != "" {
+		if podUID, ok := pod.Labels[jobset.JobSetUIDKey]; ok && podUID != string(js.UID) {
+			return false
+		}
+	}
+	if rawRestarts, ok := pod.Labels[constants.RestartsKey]; ok {
+		if restarts, err := strconv.Atoi(rawRestarts); err == nil && int32(restarts) < js.Status.Restarts {
+			return false
+		}
+	}
+	rjobName := pod.Labels[jobset.ReplicatedJobNameKey]
+	if rawJobRestarts, ok := pod.Labels[constants.JobRestartAttemptKey]; ok {
+		if jobRestarts, err := strconv.Atoi(rawJobRestarts); err == nil {
+			if rawJobIdx, ok := pod.Labels[jobset.JobIndexKey]; ok {
+				if jobIdx, err := strconv.Atoi(rawJobIdx); err == nil {
+					currentJobRestarts := jobRestartsByRJob[rjobName]
+					if jobIdx >= 0 && jobIdx < len(currentJobRestarts) && int32(jobRestarts) < currentJobRestarts[jobIdx] {
+						return false
+					}
+				}
+			}
+		}
+	}
+	if rawCompIdx, ok := pod.Annotations[batchv1.JobCompletionIndexAnnotation]; ok {
+		if compIdx, err := strconv.Atoi(rawCompIdx); err == nil {
+			if completions := completionsByRJob[rjobName]; completions != nil && (compIdx < 0 || int32(compIdx) >= *completions) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// getPodInPlaceRestartAttempts returns the in-place restart attempts of active associated Pods and the count of succeeded Pods.
+func getPodInPlaceRestartAttempts(associatedPods *corev1.PodList) ([]int32, int, error) {
 	podInPlaceRestartAttempts := []int32{}
+	succeededPods := 0
 	for _, pod := range associatedPods.Items {
+		if !pod.DeletionTimestamp.IsZero() {
+			continue
+		}
 		// Skip it if the pod is failed
 		// Failed Pods might persist while their new copy already exists
 		if pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		if pod.Status.Phase == corev1.PodSucceeded {
+			succeededPods++
 			continue
 		}
 		rawPodInPlaceRestartAttempt, ok := pod.Annotations[jobset.InPlaceRestartAttemptKey]
@@ -147,15 +221,15 @@ func getPodInPlaceRestartAttempts(associatedPods *corev1.PodList) ([]int32, erro
 		}
 		podInPlaceRestartAttempt, err := strconv.Atoi(rawPodInPlaceRestartAttempt)
 		if err != nil {
-			return nil, fmt.Errorf("invalid value for annotation %s, must be non-negative integer", jobset.InPlaceRestartAttemptKey)
+			return nil, 0, fmt.Errorf("invalid value for annotation %s, must be non-negative integer", jobset.InPlaceRestartAttemptKey)
 		}
 		if podInPlaceRestartAttempt < 0 {
-			return nil, fmt.Errorf("invalid value for annotation %s, must be non-negative integer", jobset.InPlaceRestartAttemptKey)
+			return nil, 0, fmt.Errorf("invalid value for annotation %s, must be non-negative integer", jobset.InPlaceRestartAttemptKey)
 		}
 		podInPlaceRestartAttempts = append(podInPlaceRestartAttempts, int32(podInPlaceRestartAttempt))
 	}
 
-	return podInPlaceRestartAttempts, nil
+	return podInPlaceRestartAttempts, succeededPods, nil
 }
 
 // exceededMaxRestarts returns true if any Pod in-place restart attempt that counts towards max restarts exceeds max restarts.

@@ -301,6 +301,11 @@ func (j *jobSetWebhook) ValidateCreate(ctx context.Context, js *jobset.JobSet) (
 
 		// Validate in-place restart.
 		if features.Enabled(features.InPlaceRestart) && js.Spec.FailurePolicy != nil && js.Spec.FailurePolicy.RestartStrategy == jobset.InPlaceRestart {
+			// Validate that dependsOn is not set.
+			if len(rJob.DependsOn) > 0 {
+				allErrs = append(allErrs, field.Invalid(fieldPath.Child("dependsOn"), rJob.DependsOn, fmt.Sprintf("replicatedJob %s: dependsOn cannot be set when in-place restart is enabled", rJob.Name)))
+			}
+
 			// Validate that the backoff limit is set to max int32.
 			if rJob.Template.Spec.BackoffLimit == nil || *rJob.Template.Spec.BackoffLimit != math.MaxInt32 {
 				allErrs = append(allErrs, field.Invalid(fieldPath.Child("template", "spec", "backoffLimit"), rJob.Template.Spec.BackoffLimit, fmt.Sprintf("replicatedJob %s: must be set to %d (MaxInt32) when in-place restart is enabled", rJob.Name, math.MaxInt32)))
@@ -315,6 +320,12 @@ func (j *jobSetWebhook) ValidateCreate(ctx context.Context, js *jobset.JobSet) (
 			if rJob.Template.Spec.Completions == nil || rJob.Template.Spec.Parallelism == nil || *rJob.Template.Spec.Completions != *rJob.Template.Spec.Parallelism {
 				allErrs = append(allErrs, field.Invalid(fieldPath.Child("template", "spec", "completions"), rJob.Template.Spec.Completions, fmt.Sprintf("replicatedJob %s: completions and parallelism must be set and equal to each other when in-place restart is enabled", rJob.Name)))
 			}
+		}
+	}
+
+	if features.Enabled(features.InPlaceRestart) && js.Spec.FailurePolicy != nil && js.Spec.FailurePolicy.RestartStrategy == jobset.InPlaceRestart {
+		if js.Spec.StartupPolicy != nil && js.Spec.StartupPolicy.StartupPolicyOrder == jobset.InOrder {
+			allErrs = append(allErrs, field.Invalid(field.NewPath("spec", "startupPolicy", "startupPolicyOrder"), js.Spec.StartupPolicy.StartupPolicyOrder, "startupPolicyOrder cannot be InOrder when in-place restart is enabled"))
 		}
 	}
 
@@ -388,6 +399,8 @@ func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, oldJs, newJs *jobset
 				if parallelismChanged || completionsChanged {
 					if isTerminal {
 						errs = append(errs, field.Forbidden(rJobPath, "Cannot mutate parallelism or completions when JobSet is in a terminal state (Completed or Failed)"))
+					} else if newJs.Spec.FailurePolicy != nil && newJs.Spec.FailurePolicy.RestartStrategy == jobset.InPlaceRestart {
+						errs = append(errs, field.Forbidden(rJobPath, "Cannot mutate parallelism or completions when in-place restart is enabled"))
 					} else {
 						if parallelismChanged && newRJob.Template.Spec.Parallelism != nil && *newRJob.Template.Spec.Parallelism < 1 {
 							errs = append(errs, field.Invalid(rJobPath.Child("parallelism"), *newRJob.Template.Spec.Parallelism, "parallelism must be >= 1"))
