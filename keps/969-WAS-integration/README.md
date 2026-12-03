@@ -29,7 +29,7 @@
   - [Downstream Integrations](#downstream-integrations)
   - [Graduation Criteria](#graduation-criteria)
     - [Alpha (v0.13.0, Kubernetes 1.37)](#alpha-v0130-kubernetes-137)
-    - [Alpha 2 (v0.14.0, Kubernetes 1.37+ with CompositePodGroup enabled)](#alpha-2-v0140-kubernetes-137-with-compositepodgroup-enabled)
+    - [Alpha 2 (v0.14.0, Kubernetes 1.38+)](#alpha-2-v0140-kubernetes-138)
     - [Beta](#beta)
     - [GA](#ga)
 - [Implementation History](#implementation-history)
@@ -1198,7 +1198,7 @@ is owned by a follow-up Kueue-side design, tracked separately in
 ### Graduation Criteria
 
 This feature relies on upstream feature gates (GenericWorkload and CompositePodGroup) and APIs.
-Workload and PodGroup are beta in 1.37 while CompositePodGroups are alpha in 1.37.
+Workload and PodGroup are beta in 1.37 while CompositePodGroups are alpha in 1.37 and beta in 1.38.
 
 Stage headers name the JobSet release; the Kubernetes version each stage needs is noted
 alongside.
@@ -1209,8 +1209,10 @@ alongside.
 - The controller creates Workloads and PodGroups through `workloadbuilder`.
 - Unit, integration, and WAS-enabled E2E coverage is available.
 
-#### Alpha 2 (v0.14.0, Kubernetes 1.37+ with CompositePodGroup enabled)
+#### Alpha 2 (v0.14.0, Kubernetes 1.38+)
 
+- Requires Kubernetes 1.38+ so the tree is built on the beta CompositePodGroup API. The upstream
+  `CompositePodGroup` feature gate is still off by default in 1.38 and must be enabled.
 - `JobSetGangOfGangs` feature gate added (off by default, Alpha), needs
   `JobSetWorkloadAwareSchedulingAPI`.
 - With the gate on and the CompositePodGroup API present, every JobSet with `spec.scheduling`
