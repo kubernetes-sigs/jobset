@@ -41,18 +41,34 @@ const (
 var (
 	k8sClient   client.Client
 	ctx         context.Context
+	jobsetNS    = getJobSetNamespace()
 	upgradeFrom = os.Getenv("JOBSET_UPGRADE_FROM_VERSION")
 )
 
+func getJobSetNamespace() string {
+	if ns := os.Getenv("NAMESPACE"); ns != "" {
+		return ns
+	}
+	return "jobset-system"
+}
+
 func TestUpgrade(t *testing.T) {
+	suiteName := "Upgrade Test Suite"
+	if upgradeFrom != "" {
+		suiteName = fmt.Sprintf("%s: %s -> current", suiteName, upgradeFrom)
+	}
 	gomega.RegisterFailHandler(ginkgo.Fail)
-	ginkgo.RunSpecs(t, fmt.Sprintf("Upgrade Suite: %s -> current", upgradeFrom))
+	ginkgo.RunSpecs(t, suiteName)
 }
 
 var _ = ginkgo.BeforeSuite(func() {
 	if upgradeFrom == "" {
-		ginkgo.Skip("JOBSET_UPGRADE_FROM_VERSION is not set; run with make test-e2e-kind-upgrade")
+		ginkgo.Fail("JOBSET_UPGRADE_FROM_VERSION environment variable must be set")
 	}
+
+	ginkgo.GinkgoLogr.Info("Starting upgrade test suite",
+		"upgradeFrom", upgradeFrom,
+		"namespace", jobsetNS)
 
 	ctx = context.Background()
 	cfg := config.GetConfigOrDie()
@@ -68,5 +84,10 @@ var _ = ginkgo.BeforeSuite(func() {
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	gomega.Expect(k8sClient).NotTo(gomega.BeNil())
 
+	ginkgo.GinkgoLogr.Info("Waiting for JobSet to be available", "upgradeFrom", upgradeFrom)
+	waitForAvailableStart := time.Now()
 	util.JobSetReadyForTesting(ctx, k8sClient)
+	ginkgo.GinkgoLogr.Info("JobSet is available",
+		"upgradeFrom", upgradeFrom,
+		"waitingTime", time.Since(waitForAvailableStart))
 })

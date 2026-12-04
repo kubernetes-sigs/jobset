@@ -53,6 +53,10 @@ function startup {
 }
 function kind_load {
     $KIND load docker-image $IMAGE_TAG --name $KIND_CLUSTER_NAME
+    if [[ -n "${JOBSET_UPGRADE_FROM_VERSION:-}" ]]; then
+        docker pull "$JOBSET_OLD_VERSION_IMAGE"
+        $KIND load docker-image "$JOBSET_OLD_VERSION_IMAGE" --name $KIND_CLUSTER_NAME
+    fi
 }
 function jobset_deploy {
     echo "cd config/components/manager && $KUSTOMIZE edit set image controller=$IMAGE_TAG"
@@ -60,10 +64,15 @@ function jobset_deploy {
     echo "kubectl apply --server-side -k test/e2e/config/$E2E_TARGET_FOLDER"
     kubectl apply --server-side -k test/e2e/config/$E2E_TARGET_FOLDER
 }
-# Upgrade test flow: install a released JobSet, create JobSets with it, then
-# roll forward to the image under test. The upgrade suite then validates that
-# the pre-existing JobSets still work.
-UPGRADE_TEST_NAMESPACE="jobset-upgrade-test"
+# Upgrade test mode, modeled on Kueue's upgrade e2e: install a released JobSet,
+# create JobSets with it, then roll forward to the image under test.
+if [[ -n "${JOBSET_UPGRADE_FROM_VERSION:-}" ]]; then
+    export JOBSET_OLD_VERSION_MANIFEST="https://github.com/kubernetes-sigs/jobset/releases/download/${JOBSET_UPGRADE_FROM_VERSION}/manifests.yaml"
+    # Use the released image from registry.k8s.io (not the staging registry)
+    # so upgrade tests don't break when staging images expire.
+    export JOBSET_OLD_VERSION_IMAGE="registry.k8s.io/jobset/jobset:${JOBSET_UPGRADE_FROM_VERSION}"
+fi
+# $1 attempts, remaining args: command to run
 function retry {
     local attempts=$1
     shift
@@ -76,31 +85,124 @@ function retry {
     done
     return 1
 }
-function jobset_upgrade_deploy {
-    local old_manifest="https://github.com/kubernetes-sigs/jobset/releases/download/${JOBSET_UPGRADE_FROM_VERSION}/manifests.yaml"
-    echo "Upgrade test: ${JOBSET_UPGRADE_FROM_VERSION} -> ${IMAGE_TAG}"
+function wait_for_jobset_controller {
+    kubectl -n "$NAMESPACE" rollout status deployment/jobset-controller-manager --timeout=5m || return 1
 
-    echo "Installing JobSet ${JOBSET_UPGRADE_FROM_VERSION} from ${old_manifest}"
-    curl -fsSL "$old_manifest" | kubectl apply --server-side -f -
-    kubectl -n "$NAMESPACE" rollout status deployment/jobset-controller-manager --timeout=5m
+    # Dry run to make sure the webhooks are reachable before creating JobSets.
+    local probe_manifest
+    probe_manifest=$(mktemp)
+    cat >"${probe_manifest}" <<'EOF_PROBE'
+apiVersion: jobset.x-k8s.io/v1alpha2
+kind: JobSet
+metadata:
+  name: webhook-probe
+  namespace: default
+spec:
+  replicatedJobs:
+  - name: probe
+    template:
+      spec:
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+            - name: probe
+              image: busybox:latest
+EOF_PROBE
+    retry 30 kubectl create --dry-run=server -f "${probe_manifest}"
+    local rc=$?
+    rm -f "${probe_manifest}"
+    return $rc
+}
+function upgrade_test_flow {
+    local old_version="${JOBSET_UPGRADE_FROM_VERSION}"
+    local manifest
 
-    echo "Creating JobSets with ${JOBSET_UPGRADE_FROM_VERSION}"
-    kubectl create namespace "$UPGRADE_TEST_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
-    # The webhook Service can lag behind the Deployment becoming available.
-    retry 30 kubectl apply --server-side -f test/e2e/upgrade/testdata/pre-upgrade.yaml
-    kubectl -n "$UPGRADE_TEST_NAMESPACE" wait --for=condition=Completed jobset/upgrade-completed --timeout=5m
+    echo "Upgrade Test: $old_version -> current"
+    echo "Old image: $JOBSET_OLD_VERSION_IMAGE"
+    echo "New image: $IMAGE_TAG"
 
-    echo "Upgrading to ${IMAGE_TAG}"
+    # Step 1: Install old version using the released image from registry.k8s.io
+    echo "Installing $old_version..."
+    echo "  Manifest URL: ${JOBSET_OLD_VERSION_MANIFEST}"
+    manifest=$(retry 5 curl -fsSL "${JOBSET_OLD_VERSION_MANIFEST}") || return 1
+    printf '%s\n' "${manifest}" | \
+      sed 's|imagePullPolicy: Always|imagePullPolicy: IfNotPresent|g' | \
+      kubectl apply --server-side -f - || return 1
+
+    wait_for_jobset_controller || return 1
+    echo "$old_version ready"
+
+    # Step 2: Create test resources
+    echo "Creating test resources..."
+    kubectl apply -f - <<EOF_NS || return 1
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: jobset-upgrade-test
+EOF_NS
+
+    kubectl apply -f - <<EOF_RESOURCES || return 1
+apiVersion: jobset.x-k8s.io/v1alpha2
+kind: JobSet
+metadata:
+  name: upgrade-test-completed
+  namespace: jobset-upgrade-test
+spec:
+  replicatedJobs:
+  - name: workers
+    replicas: 2
+    template:
+      spec:
+        backoffLimit: 0
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+            - name: main
+              image: busybox:latest
+              command: ["true"]
+---
+apiVersion: jobset.x-k8s.io/v1alpha2
+kind: JobSet
+metadata:
+  name: upgrade-test-suspended
+  namespace: jobset-upgrade-test
+spec:
+  suspend: true
+  replicatedJobs:
+  - name: workers
+    replicas: 2
+    template:
+      spec:
+        backoffLimit: 0
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+            - name: main
+              image: busybox:latest
+              command: ["true"]
+EOF_RESOURCES
+    kubectl -n jobset-upgrade-test wait --for=condition=Completed jobset/upgrade-test-completed --timeout=5m || return 1
+    echo "Resources created"
+
+    # Step 3: Upgrade to current (rolling update)
+    echo "Upgrading to current..."
     (cd config/components/manager && $KUSTOMIZE edit set image controller=$IMAGE_TAG)
-    kubectl apply --server-side --force-conflicts -k test/e2e/config/$E2E_TARGET_FOLDER
-    kubectl -n "$NAMESPACE" rollout status deployment/jobset-controller-manager --timeout=5m
+    kubectl apply --server-side --force-conflicts -k test/e2e/config/$E2E_TARGET_FOLDER || return 1
+
+    # Wait for the rolling update to complete.
+    echo "Waiting for rolling update to complete..."
+    wait_for_jobset_controller || return 1
+    echo "Upgrade complete (rolling update finished)"
 }
 trap cleanup EXIT
 build_node_image
 startup
 kind_load
-if [ -n "${JOBSET_UPGRADE_FROM_VERSION:-}" ]; then
-    jobset_upgrade_deploy
+if [[ -n "${JOBSET_UPGRADE_FROM_VERSION:-}" ]]; then
+    upgrade_test_flow || { echo "Upgrade test setup failed"; exit 1; }
 else
     jobset_deploy
 fi
