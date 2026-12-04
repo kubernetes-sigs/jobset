@@ -70,14 +70,23 @@ linters:
     ## These are grandfathered in to maintain API compatibility
 
     # JobSetSpec.ReplicatedJobs - all violations for this field
-    - path: "api/jobset/(v1|v1alpha2)/jobset_types.go"
+    - path: "api/jobset/v1alpha2/jobset_types.go"
       text: "field JobSetSpec\\.ReplicatedJobs"
+      linters:
+        - kubeapilinter
+    # v1 only lacks a MaxItems limit, which needs a value agreed by maintainers.
+    - path: "api/jobset/v1/jobset_types.go"
+      text: "field JobSetSpec\\.ReplicatedJobs must have a maximum items"
       linters:
         - kubeapilinter
 
     # JobSetSpec policy fields - all violations
     - path: "api/jobset/(v1|v1alpha2)/jobset_types.go"
-      text: "field JobSetSpec\\.(SuccessPolicy|FailurePolicy|StartupPolicy)"
+      text: "field JobSetSpec\\.(SuccessPolicy|FailurePolicy)"
+      linters:
+        - kubeapilinter
+    - path: "api/jobset/v1alpha2/jobset_types.go"
+      text: "field JobSetSpec\\.StartupPolicy"
       linters:
         - kubeapilinter
 
@@ -105,7 +114,11 @@ linters:
       linters:
         - kubeapilinter
     - path: "api/jobset/(v1|v1alpha2)/jobset_types.go"
-      text: "field ReplicatedJobStatus\\.(Name|Ready|Succeeded|Complete|Failed|Active|Suspended)"
+      text: "field ReplicatedJobStatus\\.(Name|Ready|Complete|Failed|Active|Suspended)"
+      linters:
+        - kubeapilinter
+    - path: "api/jobset/v1alpha2/jobset_types.go"
+      text: "field ReplicatedJobStatus\\.Succeeded"
       linters:
         - kubeapilinter
 
@@ -166,7 +179,11 @@ linters:
       linters:
         - kubeapilinter
     - path: "api/jobset/(v1|v1alpha2)/jobset_types.go"
-      text: "field FailurePolicy\\.(MaxRestarts|RestartStrategy|RestartPolicy|Rules)"
+      text: "field FailurePolicy\\.(MaxRestarts|Rules)"
+      linters:
+        - kubeapilinter
+    - path: "api/jobset/v1alpha2/jobset_types.go"
+      text: "field FailurePolicy\\.RestartStrategy"
       linters:
         - kubeapilinter
     - path: "api/jobset/(v1|v1alpha2)/jobset_types.go"
@@ -185,11 +202,11 @@ linters:
         - kubeapilinter
 
     # StartupPolicy fields - all violations
-    - path: "api/jobset/(v1|v1alpha2)/jobset_types.go"
+    - path: "api/jobset/v1alpha2/jobset_types.go"
       text: "type StartupPolicy"
       linters:
         - kubeapilinter
-    - path: "api/jobset/(v1|v1alpha2)/jobset_types.go"
+    - path: "api/jobset/v1alpha2/jobset_types.go"
       text: "field StartupPolicy\\.StartupPolicyOrder"
       linters:
         - kubeapilinter

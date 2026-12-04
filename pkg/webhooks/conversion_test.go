@@ -26,6 +26,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/conversion"
 
 	jobsetv1 "sigs.k8s.io/jobset/api/jobset/v1"
@@ -109,7 +110,7 @@ func TestConversionWebhook(t *testing.T) {
 		require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(out, &got))
 		assert.Equal(t, string(jobset.InOrder), got.Annotations[jobsetv1.StartupPolicyAnnotationKey])
 		assert.Equal(t, []jobsetv1.DependsOn{{Name: "leader", Status: jobsetv1.DependencyReady}}, got.Spec.ReplicatedJobs[1].DependsOn)
-		assert.Equal(t, jobsetv1.BlockingRecreate, got.Spec.FailurePolicy.RestartPolicy)
+		assert.Equal(t, ptr.To(jobsetv1.BlockingRecreate), got.Spec.FailurePolicy.RestartPolicy)
 		assert.Equal(t, string(jobsetv1.JobSetComplete), got.Status.TerminalState)
 		assert.Equal(t, int32(1), got.Status.ReplicatedJobsStatus[0].Complete)
 	})

@@ -528,7 +528,7 @@ type FailurePolicy struct {
 	// Defaults to Recreate.
 	// +optional
 	// +kubebuilder:default=Recreate
-	RestartPolicy JobSetRestartPolicy `json:"restartPolicy,omitempty"`
+	RestartPolicy *JobSetRestartPolicy `json:"restartPolicy,omitempty"`
 
 	// rules is a list of failure policy rules for this JobSet.
 	// For a given Job failure, the rules will be evaluated in order,

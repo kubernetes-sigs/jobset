@@ -20,6 +20,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/conversion"
+	"k8s.io/utils/ptr"
 
 	"sigs.k8s.io/jobset/api/jobset/v1alpha2"
 )
@@ -207,7 +208,10 @@ func Convert_v1alpha2_FailurePolicy_To_v1_FailurePolicy(in *v1alpha2.FailurePoli
 	if err := autoConvert_v1alpha2_FailurePolicy_To_v1_FailurePolicy(in, out, s); err != nil {
 		return err
 	}
-	out.RestartPolicy = JobSetRestartPolicy(in.RestartStrategy)
+	out.RestartPolicy = nil
+	if in.RestartStrategy != "" {
+		out.RestartPolicy = ptr.To(JobSetRestartPolicy(in.RestartStrategy))
+	}
 	return nil
 }
 
@@ -217,6 +221,6 @@ func Convert_v1_FailurePolicy_To_v1alpha2_FailurePolicy(in *FailurePolicy, out *
 	if err := autoConvert_v1_FailurePolicy_To_v1alpha2_FailurePolicy(in, out, s); err != nil {
 		return err
 	}
-	out.RestartStrategy = v1alpha2.JobSetRestartStrategy(in.RestartPolicy)
+	out.RestartStrategy = v1alpha2.JobSetRestartStrategy(ptr.Deref(in.RestartPolicy, ""))
 	return nil
 }

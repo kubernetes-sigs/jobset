@@ -96,7 +96,7 @@ var _ = Describe("JobSet conversion webhook", func() {
 		Expect(got.Annotations).To(HaveKeyWithValue(jobsetv1.StartupPolicyAnnotationKey, string(jobset.InOrder)))
 		Expect(got.Spec.ReplicatedJobs[0].DependsOn).To(BeEmpty())
 		Expect(got.Spec.ReplicatedJobs[1].DependsOn).To(Equal([]jobsetv1.DependsOn{{Name: "leader", Status: jobsetv1.DependencyReady}}))
-		Expect(got.Spec.FailurePolicy.RestartPolicy).To(Equal(jobsetv1.BlockingRecreate))
+		Expect(got.Spec.FailurePolicy.RestartPolicy).To(Equal(ptr.To(jobsetv1.BlockingRecreate)))
 
 		By("updating the JobSet through v1")
 		got.Labels = map[string]string{"updated": "true"}
