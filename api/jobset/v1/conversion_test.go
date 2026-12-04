@@ -22,6 +22,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/randfill"
 
 	"sigs.k8s.io/jobset/api/jobset/v1alpha2"
@@ -119,7 +120,15 @@ func TestConvertV1alpha2ToV1(t *testing.T) {
 				js.Spec.FailurePolicy = &v1alpha2.FailurePolicy{MaxRestarts: 2, RestartStrategy: v1alpha2.BlockingRecreate}
 			}),
 			want: spokeJobSet(func(js *JobSet) {
-				js.Spec.FailurePolicy = &FailurePolicy{MaxRestarts: 2, RestartPolicy: BlockingRecreate}
+				js.Spec.FailurePolicy = &FailurePolicy{MaxRestarts: 2, RestartPolicy: ptr.To(BlockingRecreate)}
+			}),
+		},
+		"unset restartStrategy leaves restartPolicy nil": {
+			in: hubJobSet(func(js *v1alpha2.JobSet) {
+				js.Spec.FailurePolicy = &v1alpha2.FailurePolicy{MaxRestarts: 2}
+			}),
+			want: spokeJobSet(func(js *JobSet) {
+				js.Spec.FailurePolicy = &FailurePolicy{MaxRestarts: 2}
 			}),
 		},
 		"Completed status becomes Complete": {
@@ -255,10 +264,18 @@ func TestConvertV1ToV1alpha2(t *testing.T) {
 		},
 		"restartPolicy becomes restartStrategy": {
 			in: spokeJobSet(func(js *JobSet) {
-				js.Spec.FailurePolicy = &FailurePolicy{RestartPolicy: InPlaceRestart}
+				js.Spec.FailurePolicy = &FailurePolicy{RestartPolicy: ptr.To(InPlaceRestart)}
 			}),
 			want: hubJobSet(func(js *v1alpha2.JobSet) {
 				js.Spec.FailurePolicy = &v1alpha2.FailurePolicy{RestartStrategy: v1alpha2.InPlaceRestart}
+			}),
+		},
+		"nil restartPolicy leaves restartStrategy unset": {
+			in: spokeJobSet(func(js *JobSet) {
+				js.Spec.FailurePolicy = &FailurePolicy{MaxRestarts: 1}
+			}),
+			want: hubJobSet(func(js *v1alpha2.JobSet) {
+				js.Spec.FailurePolicy = &v1alpha2.FailurePolicy{MaxRestarts: 1}
 			}),
 		},
 		"Complete status becomes Completed": {
@@ -299,6 +316,12 @@ func newFiller(seed int64) *randfill.Filler {
 		func(t *batchv1.JobTemplateSpec, c randfill.Continue) {
 			*t = batchv1.JobTemplateSpec{}
 			c.Fill(&t.Labels)
+		},
+		// restartPolicy is an enum, so only its valid values are generated. A
+		// pointer to "" is rejected by the API and has no v1alpha2 equivalent.
+		func(p *JobSetRestartPolicy, c randfill.Continue) {
+			values := []JobSetRestartPolicy{Recreate, BlockingRecreate, InPlaceRestart}
+			*p = values[c.Intn(len(values))]
 		},
 		func(sp *v1alpha2.StartupPolicy, c randfill.Continue) {
 			sp.StartupPolicyOrder = v1alpha2.AnyOrder
