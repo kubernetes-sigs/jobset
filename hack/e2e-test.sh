@@ -54,8 +54,11 @@ function startup {
 function kind_load {
     $KIND load docker-image $IMAGE_TAG --name $KIND_CLUSTER_NAME
     if [[ -n "${JOBSET_UPGRADE_FROM_VERSION:-}" ]]; then
-        docker pull "$JOBSET_OLD_VERSION_IMAGE"
-        $KIND load docker-image "$JOBSET_OLD_VERSION_IMAGE" --name $KIND_CLUSTER_NAME
+        # Preloading is best effort: kind load can fail on multi-platform
+        # images, and the node can still pull the release from registry.k8s.io.
+        { docker pull "$JOBSET_OLD_VERSION_IMAGE" && \
+          $KIND load docker-image "$JOBSET_OLD_VERSION_IMAGE" --name $KIND_CLUSTER_NAME; } || \
+          echo "Could not preload $JOBSET_OLD_VERSION_IMAGE; the node will pull it"
     fi
 }
 function jobset_deploy {
