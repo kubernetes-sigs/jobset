@@ -60,9 +60,48 @@ function jobset_deploy {
     echo "kubectl apply --server-side -k test/e2e/config/$E2E_TARGET_FOLDER"
     kubectl apply --server-side -k test/e2e/config/$E2E_TARGET_FOLDER
 }
+# Upgrade test flow: install a released JobSet, create JobSets with it, then
+# roll forward to the image under test. The upgrade suite then validates that
+# the pre-existing JobSets still work.
+UPGRADE_TEST_NAMESPACE="jobset-upgrade-test"
+function retry {
+    local attempts=$1
+    shift
+    for ((i = 1; i <= attempts; i++)); do
+        if "$@"; then
+            return 0
+        fi
+        echo "Attempt $i/$attempts failed: $*"
+        sleep 5
+    done
+    return 1
+}
+function jobset_upgrade_deploy {
+    local old_manifest="https://github.com/kubernetes-sigs/jobset/releases/download/${JOBSET_UPGRADE_FROM_VERSION}/manifests.yaml"
+    echo "Upgrade test: ${JOBSET_UPGRADE_FROM_VERSION} -> ${IMAGE_TAG}"
+
+    echo "Installing JobSet ${JOBSET_UPGRADE_FROM_VERSION} from ${old_manifest}"
+    curl -fsSL "$old_manifest" | kubectl apply --server-side -f -
+    kubectl -n "$NAMESPACE" rollout status deployment/jobset-controller-manager --timeout=5m
+
+    echo "Creating JobSets with ${JOBSET_UPGRADE_FROM_VERSION}"
+    kubectl create namespace "$UPGRADE_TEST_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+    # The webhook Service can lag behind the Deployment becoming available.
+    retry 30 kubectl apply --server-side -f test/e2e/upgrade/testdata/pre-upgrade.yaml
+    kubectl -n "$UPGRADE_TEST_NAMESPACE" wait --for=condition=Completed jobset/upgrade-completed --timeout=5m
+
+    echo "Upgrading to ${IMAGE_TAG}"
+    (cd config/components/manager && $KUSTOMIZE edit set image controller=$IMAGE_TAG)
+    kubectl apply --server-side --force-conflicts -k test/e2e/config/$E2E_TARGET_FOLDER
+    kubectl -n "$NAMESPACE" rollout status deployment/jobset-controller-manager --timeout=5m
+}
 trap cleanup EXIT
 build_node_image
 startup
 kind_load
-jobset_deploy
+if [ -n "${JOBSET_UPGRADE_FROM_VERSION:-}" ]; then
+    jobset_upgrade_deploy
+else
+    jobset_deploy
+fi
 $GINKGO --junit-report=junit.xml --output-dir="$ARTIFACTS" -v --skip-package=scheduling $E2E_TEST_PATH
