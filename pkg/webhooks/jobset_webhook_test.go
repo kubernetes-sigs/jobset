@@ -4269,6 +4269,35 @@ func TestValidateUpdate(t *testing.T) {
 			},
 		}
 	}
+	// elasticLongNameJobSet returns a JobSet with a single Indexed Job of the given size
+	// whose name leaves room for exactly 2 pod index digits: the longest pod name for
+	// size 10 is 63 characters including the 5 character random suffix.
+	elasticLongNameJobSet := func(size int32) *jobset.JobSet {
+		return &jobset.JobSet{
+			ObjectMeta: metav1.ObjectMeta{Name: strings.Repeat("a", 24)},
+			Spec: jobset.JobSetSpec{
+				ReplicatedJobs: []jobset.ReplicatedJob{
+					{
+						Name:     "test-jobset-replicated-job-0",
+						Replicas: 1,
+						Template: batchv1.JobTemplateSpec{
+							Spec: batchv1.JobSpec{
+								CompletionMode: ptr.To(batchv1.IndexedCompletion),
+								Parallelism:    ptr.To(size),
+								Completions:    ptr.To(size),
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+	// elasticLongNameJobSetNoCompletions is elasticLongNameJobSet(100) with completions unset.
+	elasticLongNameJobSetNoCompletions := func() *jobset.JobSet {
+		js := elasticLongNameJobSet(100)
+		js.Spec.ReplicatedJobs[0].Template.Spec.Completions = nil
+		return js
+	}
 	testCases := []struct {
 		name                        string
 		oldJs                       *jobset.JobSet
@@ -4875,6 +4904,42 @@ func TestValidateUpdate(t *testing.T) {
 			js:    elasticCoordinatorJobSet(2, 2),
 			want: field.ErrorList{
 				field.Invalid(field.NewPath("spec", "coordinator"), jobset.Coordinator{ReplicatedJob: "test-jobset-replicated-job-0", PodIndex: 2}, "coordinator pod index 2 is invalid for replicatedJob test-jobset-replicated-job-0 job index 0"),
+			}.ToAggregate(),
+			enableElasticJobSet: true,
+		},
+		{
+			name:  "invalid scaling of completions makes generated pod names too long",
+			oldJs: elasticLongNameJobSet(10),
+			js:    elasticLongNameJobSet(100000000),
+			want: field.ErrorList{
+				field.Invalid(field.NewPath("spec", "replicatedJobs").Index(0).Child("name"), strings.Repeat("a", 24)+"-test-jobset-replicated-job-0-0", podNameTooLongErrorMsg),
+			}.ToAggregate(),
+			enableElasticJobSet: true,
+		},
+		{
+			name:                "valid scaling of completions that keeps generated pod names within the limit",
+			oldJs:               elasticLongNameJobSet(4),
+			js:                  elasticLongNameJobSet(10),
+			enableElasticJobSet: true,
+		},
+		{
+			name:                "valid scaling down of completions for a JobSet with long generated pod names",
+			oldJs:               elasticLongNameJobSet(10),
+			js:                  elasticLongNameJobSet(8),
+			enableElasticJobSet: true,
+		},
+		{
+			name:                "valid scaling down of completions for a JobSet whose generated pod names are already too long",
+			oldJs:               elasticLongNameJobSet(100),
+			js:                  elasticLongNameJobSet(50),
+			enableElasticJobSet: true,
+		},
+		{
+			name:  "invalid setting of completions makes generated pod names too long",
+			oldJs: elasticLongNameJobSetNoCompletions(),
+			js:    elasticLongNameJobSet(100),
+			want: field.ErrorList{
+				field.Invalid(field.NewPath("spec", "replicatedJobs").Index(0).Child("name"), strings.Repeat("a", 24)+"-test-jobset-replicated-job-0-0", podNameTooLongErrorMsg),
 			}.ToAggregate(),
 			enableElasticJobSet: true,
 		},
