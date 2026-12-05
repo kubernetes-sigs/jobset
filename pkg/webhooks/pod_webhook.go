@@ -294,8 +294,17 @@ func (p *podWebhook) leaderPodForFollower(ctx context.Context, pod *corev1.Pod) 
 		return nil, err
 	}
 	podList.Items = slices.DeleteFunc(podList.Items, func(p corev1.Pod) bool {
-		return !p.DeletionTimestamp.IsZero() || p.Status.Phase == corev1.PodFailed || p.Status.Phase == corev1.PodSucceeded
+		return !p.DeletionTimestamp.IsZero() || p.Status.Phase == corev1.PodFailed
 	})
+	// A succeeded leader is only skipped when a non-terminal leader exists. The Job
+	// controller never recreates a completed index, so once index 0 has succeeded it
+	// stays the only leader of the Job, and its node still identifies the topology
+	// domain. Dropping it would reject every retried follower pod of the Job forever.
+	if slices.ContainsFunc(podList.Items, func(p corev1.Pod) bool { return p.Status.Phase != corev1.PodSucceeded }) {
+		podList.Items = slices.DeleteFunc(podList.Items, func(p corev1.Pod) bool {
+			return p.Status.Phase == corev1.PodSucceeded
+		})
+	}
 
 	// Validate there is only 1 leader pod for this job.
 	if len(podList.Items) != 1 {
