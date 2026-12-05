@@ -371,10 +371,13 @@ its own `disruptionMode`. Per-group `preemptionPolicy` and `priorityClassName`, 
 Upstream apis for WAS are fast changing. To keep disruption minimal to end-users,
 we will keep the feature alpha until scheduling APIs are stable.
 
-The API embeds the `scheduling.k8s.io/v1alpha3` building-block types. Upstream has started
-serving `CompositePodGroup` from `scheduling.k8s.io/v1beta1`. The `spec.scheduling` field keeps
-the `v1alpha3` types through the WAS beta period and moves to the stable types when the WAS APIs
-reach v1. Fields behind an alpha feature gate may still change before then, and users of
+The API embeds the upstream building-block types (`WorkloadCompositePodGroup*`,
+`WorkloadPodGroup*`, `WorkloadTopologyConstraint`). In Kubernetes 1.38 these types are defined in
+`scheduling.k8s.io/v1`, and the `scheduling.k8s.io/v1alpha3` names are deprecated aliases of them,
+so JobSet imports the `scheduling/v1` types. Because they are aliases, neither the Go types nor
+the CRD schema change, and no JobSet needs migrating. The Workload, PodGroup, and
+CompositePodGroup objects themselves are still served from `scheduling.k8s.io/v1beta1`. Fields
+behind an alpha feature gate may still change until the WAS APIs reach v1, and users of
 `JobSetGangOfGangs` must be ready to migrate their JobSets manually, in line with the WG
 Workload-Aware Scheduling consensus that the stability of `spec.scheduling` does not block JobSet
 API graduation.
@@ -621,18 +624,18 @@ type JobSetScheduling struct {
     // Basic if no other top-level field is set and to Gang otherwise.
     // Mutually exclusive with replicatedJobs: see the type-level comment.
     // +optional
-    SchedulingPolicy *schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
+    SchedulingPolicy *schedulingv1.WorkloadCompositePodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
 
     // schedulingConstraints defines composite-level (level 1) topology constraints
     // for the entire JobSet.
     // Mutually exclusive with replicatedJobs: see the type-level comment.
     // +optional
-    SchedulingConstraints *schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
+    SchedulingConstraints *schedulingv1.WorkloadCompositePodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
 
     // disruptionMode defines how the entire composite group (level 1) can be disrupted.
     // Mutually exclusive with replicatedJobs: see the type-level comment.
     // +optional
-    DisruptionMode *schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode `json:"disruptionMode,omitempty"`
+    DisruptionMode *schedulingv1.WorkloadCompositePodGroupDisruptionMode `json:"disruptionMode,omitempty"`
 
     // replicatedJobs specifies per-ReplicatedJob composite-level (level 2)
     // scheduling overrides. With JobSetGangOfGangs disabled, mutually exclusive
@@ -666,16 +669,16 @@ type ReplicatedJobScheduling struct {
     // gang) for jobs created by the targeted ReplicatedJobs. Defaults to Gang when
     // not specified.
     // +optional
-    SchedulingPolicy *schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
+    SchedulingPolicy *schedulingv1.WorkloadCompositePodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
 
     // schedulingConstraints defines composite-level (level 2) topology constraints for
     // the targeted ReplicatedJobs' pods.
     // +optional
-    SchedulingConstraints *schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
+    SchedulingConstraints *schedulingv1.WorkloadCompositePodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
 
     // disruptionMode defines how pods within the targeted ReplicatedJobs can be disrupted.
     // +optional
-    DisruptionMode *schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode `json:"disruptionMode,omitempty"`
+    DisruptionMode *schedulingv1.WorkloadCompositePodGroupDisruptionMode `json:"disruptionMode,omitempty"`
 
     // job defines job-level (replica-level / level 3) scheduling
     // configuration, where each replica of the targeted ReplicatedJobs forms its
@@ -701,16 +704,16 @@ type ReplicatedJobScheduling struct {
 // ReplicatedJob's replicas.
 type JobScheduling struct {
     // +optional
-    SchedulingPolicy *schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
+    SchedulingPolicy *schedulingv1.WorkloadPodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
     // +optional
-    SchedulingConstraints *schedulingv1alpha3.WorkloadPodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
+    SchedulingConstraints *schedulingv1.WorkloadPodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
     // +optional
-    DisruptionMode *schedulingv1alpha3.WorkloadPodGroupDisruptionMode `json:"disruptionMode,omitempty"`
+    DisruptionMode *schedulingv1.WorkloadPodGroupDisruptionMode `json:"disruptionMode,omitempty"`
     // resourceClaims defines claims shared by all pods in each Job's PodGroup.
     // +optional
     // +listType=atomic
     // +kubebuilder:validation:MaxItems=4
-    ResourceClaims []schedulingv1alpha3.WorkloadPodGroupResourceClaim `json:"resourceClaims,omitempty"`
+    ResourceClaims []schedulingv1.WorkloadPodGroupResourceClaim `json:"resourceClaims,omitempty"`
 }
 ```
 
@@ -819,18 +822,22 @@ When the feature is enabled and `spec.scheduling` is non-nil:
 5. The controller creates one PodGroup for each resulting template and sets the JobSet as the
    controller owner of the Workload and PodGroups.
 6. Child Jobs receive:
-   - `scheduling.k8s.io/group-template-name`, identifying the template; and
+   - `scheduling.k8s.io/group-template-name`, identifying the template;
+   - `scheduling.k8s.io/workload-name`, set to the name of the JobSet's Workload. Kubernetes 1.38
+     validates the two annotations as a pair: if either is set, both must be non-empty, or the
+     API server rejects the Job; and
    - a pod-template `schedulingGroup.podGroupName` pointing to the PodGroup.
 
-With the `JobSetGangOfGangs` gate **off**, the controller creates no `CompositePodGroup`: child
-Jobs carry only `scheduling.k8s.io/group-template-name` and no parent linkage is set. With the
-gate **on**, the controller always builds the uniform CompositePodGroup tree from
-[Gang of Gangs Support](#gang-of-gangs-support), names it as described in
-[Naming Convention](#naming-convention), and sets `spec.parentCompositePodGroupName` on each child
-CPG and leaf PodGroup so it points at its parent. Child Jobs are still mapped to their leaf via
-`scheduling.k8s.io/group-template-name`, and their Pods carry `schedulingGroup.podGroupName`, so
-the Kubernetes Job controller does not create PodGroups of its own for them (KEP-5547
-`manageNone`).
+With the `JobSetGangOfGangs` gate **off**, the controller creates no `CompositePodGroup`: child Jobs
+carry only the `scheduling.k8s.io/group-template-name` / `scheduling.k8s.io/workload-name`
+annotation pair and no parent linkage is set. With the gate **on**, the controller always builds the
+uniform CompositePodGroup tree from [Gang of Gangs Support](#gang-of-gangs-support), names it as
+described in [Naming Convention](#naming-convention), and sets `spec.parentCompositePodGroupName` on
+each child CPG and leaf PodGroup so it points at its parent. Child Jobs are still mapped to their
+leaf via `scheduling.k8s.io/group-template-name`, paired with `scheduling.k8s.io/workload-name`, and
+their Pods carry `schedulingGroup.podGroupName`. The 1.38 Job controller checks the Pod template's
+`schedulingGroup` before the annotations, so it does not create PodGroups of its own for these Jobs
+(KEP-5547 `manageNone`).
 
 #### Naming Convention
 
@@ -906,7 +913,8 @@ Child Jobs are annotated with `scheduling.k8s.io/group-template-name`, set to th
 WorkloadItem/PodGroupTemplate that owns their pods, using the same per-level rules: the JobSet
 name for top-level mode, the per-Job item name (`<replicatedjob-name>-<job-index>`) for
 Gang-of-Gangs, the joined group name for a `replicatedJobs` grouping, or the
-ReplicatedJob's own name otherwise.
+ReplicatedJob's own name otherwise. They also carry `scheduling.k8s.io/workload-name`, set to the
+Workload's name, because Kubernetes 1.38+ requires the two annotations together.
 
 If `spec.scheduling` is nil, all scheduling logic — and all of the naming above — is skipped
 entirely: no Workload, PodGroup, or annotation is created.
@@ -1104,7 +1112,9 @@ Workload-Aware Scheduling:
 - **Integration** (`test/integration/scheduling/scheduling_test.go`, run via
   `make test-integration` against standard `setup-envtest` binaries with WAS
   feature gates and the `scheduling.k8s.io/v1alpha3` and `scheduling.k8s.io/v1beta1` API
-  versions enabled):
+  versions enabled). The Gang-of-Gangs specs need the `scheduling.k8s.io/v1beta1`
+  CompositePodGroup API and are skipped until `setup-envtest` ships Kubernetes 1.38 binaries; a
+  spec covers the reconcile error raised when that API is not served:
   - Workload/PodGroup creation for per-RJ leaf overrides, top-level Gang with no overrides, and
     Basic-only top-level and per-RJ modes; child-Job annotation with the owning template name in
     each mode.
@@ -1151,9 +1161,14 @@ Workload-Aware Scheduling:
     across a suspend-resume cycle.
   - Feature-gate-disabled behavior: no scheduling objects created, and reconciliation skipped even
     when `spec.scheduling` is set (the webhook is expected to have already rejected it).
+- **Webhook integration** (`test/integration/webhook/scheduling_webhook_test.go`): with
+  `JobSetGangOfGangs` on, a full-quorum `Gang` root combined with `DependsOn` is rejected at
+  admission, while a `Basic` root or a `Gang` root with an explicit `minGroupCount` is accepted.
 - **E2E** (`test/e2e/scheduling/scheduling_test.go`, run via `make test-e2e-kind-scheduling` on a
-  Kind cluster built from a Kubernetes main node image with WAS feature gates enabled — see
-  `hack/e2e-scheduling-cluster.sh`):
+  Kind cluster built from the Kubernetes v1.38.0-beta.0 release with WAS feature gates enabled —
+  see `hack/e2e-scheduling-cluster.sh`). The Gang-of-Gangs specs run in an ordered container that
+  enables `JobSetGangOfGangs` by updating the controller configuration and restarting the
+  controller, as the custom configuration suite does, and restores the default afterwards:
   - Workload/PodGroup creation for per-RJ leaf overrides, top-level Gang with no overrides, and
     computed `minCount` with an empty `scheduling` block.
   - Suspend and recreate-on-resume behavior.
@@ -1171,7 +1186,6 @@ Workload-Aware Scheduling:
       and the composite tree still converges.
     - An untargeted ReplicatedJob falls back to the root composite (its leaf links straight to
       the root `CompositePodGroup`) while a targeted sibling uses `DependsOn`.
-    - A full-quorum `Gang` root combined with `DependsOn` is rejected at admission.
   - Gang-of-Gangs use cases (`JobSetGangOfGangs` gate):
     - Nested topology: a zone-constrained Gang root over rack-constrained leader and worker
       groups places each group in one rack and both racks in one zone, and a JobSet that cannot
@@ -1239,8 +1253,9 @@ alongside.
 - The feature gates graduate to beta (on by default) only after the upstream WAS APIs reach v1
   and every Kubernetes version JobSet supports serves them. Until then they stay alpha and off by
   default.
-- `spec.scheduling` moves from the `v1alpha3` building-block types to the stable types, with a
-  documented manual migration for JobSets that used the alpha fields.
+- `spec.scheduling` already embeds the stable `scheduling.k8s.io/v1` building-block types, and
+  Beta keeps them. Any later upstream change to those types gets a documented migration for
+  JobSets that use the affected fields.
 - The gate-off naming moves to the index-prefix model.
 - Downstream distributions may choose to enable the gates when they detect the APIs on a
   cluster; upstream JobSet does not.
