@@ -4662,6 +4662,29 @@ func TestValidateUpdate(t *testing.T) {
 			},
 		},
 	}
+	// elasticLongNameJobSet returns a JobSet with a single Indexed Job of the given size
+	// whose name leaves room for exactly 2 pod index digits: the longest pod name for
+	// size 10 is 63 characters including the 5 character random suffix.
+	elasticLongNameJobSet := func(size int32) *jobset.JobSet {
+		return &jobset.JobSet{
+			ObjectMeta: metav1.ObjectMeta{Name: strings.Repeat("a", 24)},
+			Spec: jobset.JobSetSpec{
+				ReplicatedJobs: []jobset.ReplicatedJob{
+					{
+						Name:     "test-jobset-replicated-job-0",
+						Replicas: 1,
+						Template: batchv1.JobTemplateSpec{
+							Spec: batchv1.JobSpec{
+								CompletionMode: ptr.To(batchv1.IndexedCompletion),
+								Parallelism:    ptr.To(size),
+								Completions:    ptr.To(size),
+							},
+						},
+					},
+				},
+			},
+		}
+	}
 	testCases := []struct {
 		name                            string
 		oldJs                           *jobset.JobSet
@@ -5873,6 +5896,15 @@ func TestValidateUpdate(t *testing.T) {
 			enableElasticJobSet: true,
 		},
 		{
+			name:  "invalid scaling of completions makes generated pod names too long",
+			oldJs: elasticLongNameJobSet(10),
+			js:    elasticLongNameJobSet(100000000),
+			want: field.ErrorList{
+				field.Invalid(field.NewPath("spec", "replicatedJobs").Index(0).Child("name"), strings.Repeat("a", 24)+"-test-jobset-replicated-job-0-0", podNameTooLongErrorMsg),
+			}.ToAggregate(),
+			enableElasticJobSet: true,
+		},
+		{
 			name: "valid partial scale down of a ReplicatedJob that is already over MaxInt32",
 			oldJs: &jobset.JobSet{
 				ObjectMeta: validObjectMeta,
@@ -5910,6 +5942,18 @@ func TestValidateUpdate(t *testing.T) {
 					},
 				},
 			},
+			enableElasticJobSet: true,
+		},
+		{
+			name:                "valid scaling of completions that keeps generated pod names within the limit",
+			oldJs:               elasticLongNameJobSet(4),
+			js:                  elasticLongNameJobSet(10),
+			enableElasticJobSet: true,
+		},
+		{
+			name:                "valid scaling down of completions for a JobSet with long generated pod names",
+			oldJs:               elasticLongNameJobSet(10),
+			js:                  elasticLongNameJobSet(8),
 			enableElasticJobSet: true,
 		},
 		{
