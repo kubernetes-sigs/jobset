@@ -82,6 +82,11 @@ type childJobs struct {
 type statusUpdateOpts struct {
 	shouldUpdate bool
 	events       []*eventParams
+	// metrics holds metric updates for status transitions made in this reconcile.
+	// Like events, they are only applied once the status update succeeds, so a
+	// failed update (e.g. a conflict) followed by a retry does not count the same
+	// transition twice.
+	metrics []func()
 }
 
 // eventParams contains parameters used for emitting a Kubernetes event.
@@ -471,9 +476,12 @@ func (r *JobSetReconciler) updateJobSetStatus(ctx context.Context, js *jobset.Jo
 			}
 			return err
 		}
-		// If the status update was successful, emit any enqueued events.
+		// If the status update was successful, emit any enqueued events and metrics.
 		for _, event := range updateStatusOpts.events {
 			r.Record.Eventf(event.object, nil, event.eventType, event.eventReason, "Reconciling", event.eventMessage)
+		}
+		for _, recordMetric := range updateStatusOpts.metrics {
+			recordMetric()
 		}
 	}
 	return nil
@@ -1505,6 +1513,12 @@ func enqueueEvent(updateStatusOpts *statusUpdateOpts, event *eventParams) {
 	updateStatusOpts.events = append(updateStatusOpts.events, event)
 }
 
+// enqueueMetric appends a metric update to be applied if and only if the status
+// update API call at the end of the reconcile succeeds.
+func enqueueMetric(updateStatusOpts *statusUpdateOpts, recordMetric func()) {
+	updateStatusOpts.metrics = append(updateStatusOpts.metrics, recordMetric)
+}
+
 // function parameters for setCondition
 type conditionOpts struct {
 	eventType string
@@ -1594,8 +1608,9 @@ func setJobSetCompletedCondition(js *jobset.JobSet, updateStatusOpts *statusUpda
 	setCondition(js, makeCompletedConditionsOpts(), updateStatusOpts)
 	setRestartingConditionFalse(js, constants.RestartingJobSetReasonJobSetCompleted, constants.AllJobsCompletedMessage, updateStatusOpts)
 	js.Status.TerminalState = string(jobset.JobSetCompleted)
-	// Update the metrics
-	metrics.JobSetCompleted(js.Name, js.Namespace)
+	// Update the metrics once the Completed status is persisted.
+	name, namespace := js.Name, js.Namespace
+	enqueueMetric(updateStatusOpts, func() { metrics.JobSetCompleted(name, namespace) })
 }
 
 // setJobSetSuspendedCondition sets a condition on the JobSet status indicating it is currently suspended.
