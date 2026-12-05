@@ -11,11 +11,10 @@ featureGates:
   # it to continuously delete and recreate the Workload/PodGroup.
   TopologyAwareWorkloadScheduling: true
   DRAWorkloadResourceClaims: true
-  # CompositePodGroup (alpha, off by default, depends on
-  # TopologyAwareWorkloadScheduling) serves the scheduling.k8s.io/v1alpha3
-  # CompositePodGroup API that gang-of-gangs needs. Without it the apiserver does
-  # not register the kind, and the JobSet controller's CompositePodGroup watch
-  # fails its cache sync and the manager exits.
+  # CompositePodGroup serves the scheduling.k8s.io/v1beta1 CompositePodGroup API
+  # that gang-of-gangs needs. The API is beta in Kubernetes 1.38 but the gate is
+  # still off by default. Without it the JobSet controller skips the
+  # CompositePodGroup watch and gang-of-gangs JobSets fail to reconcile.
   CompositePodGroup: true
 nodes:
   - role: control-plane
@@ -36,12 +35,11 @@ nodes:
           - name: enable-aggregator-routing
             value: "true"
           - name: runtime-config
-            # enable WAS apis such as workloads/podgroups. JobSet's controller
-            # creates Workload/PodGroup objects via the v1beta1 client, so
-            # v1beta1 storage must be enabled. v1alpha3 may additionally be
-            # necessary once CompositePodGroup support is added.
-            # v1alpha3 is enabled for CompositePodGroup (gang-of-gangs) storage.
-            value: "scheduling.k8s.io/v1beta1=true,scheduling.k8s.io/v1alpha3=true"
+            # enable WAS apis such as workloads/podgroups/compositepodgroups.
+            # JobSet's controller creates Workload, PodGroup, and
+            # CompositePodGroup objects via the v1beta1 client, so v1beta1
+            # storage must be enabled.
+            value: "scheduling.k8s.io/v1beta1=true"
           - name: v
             value: "3"
       - |

@@ -27,7 +27,7 @@ class IoK8sApiCoreV1ContainerRestartRule(BaseModel):
     """
     ContainerRestartRule describes how a container exit is handled.
     """ # noqa: E501
-    action: StrictStr = Field(description="Specifies the action taken on a container exit if the requirements are satisfied. The only possible value is \"Restart\" to restart the container.")
+    action: StrictStr = Field(description="action specifies the action taken on a container exit if the requirements are satisfied. The only possible value is \"Restart\" to restart the container.")
     exit_codes: Optional[IoK8sApiCoreV1ContainerRestartRuleOnExitCodes] = Field(default=None, alias="exitCodes")
     __properties: ClassVar[List[str]] = ["action", "exitCodes"]
 

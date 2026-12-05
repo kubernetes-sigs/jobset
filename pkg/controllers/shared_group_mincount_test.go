@@ -16,6 +16,8 @@ package controllers
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
 )
 
@@ -65,9 +67,7 @@ func TestSharedGroupMinCount(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if got := sharedGroupMinCount(tc.members); got != tc.want {
-				t.Fatalf("sharedGroupMinCount = %d, want %d", got, tc.want)
-			}
+			assert.Equal(t, tc.want, sharedGroupMinCount(tc.members))
 		})
 	}
 }

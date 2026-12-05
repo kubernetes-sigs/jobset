@@ -16,7 +16,9 @@ package controllers
 import (
 	"testing"
 
-	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -26,16 +28,14 @@ import (
 func compositeTestScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	s := runtime.NewScheme()
-	utilruntime.Must(schedulingv1alpha3.AddToScheme(s))
+	utilruntime.Must(schedulingv1beta1.AddToScheme(s))
 	return s
 }
 
 func compositeGVK(t *testing.T, s *runtime.Scheme) schema.GroupVersionKind {
 	t.Helper()
-	gvks, _, err := s.ObjectKinds(&schedulingv1alpha3.CompositePodGroup{})
-	if err != nil {
-		t.Fatalf("resolving CompositePodGroup GVK: %v", err)
-	}
+	gvks, _, err := s.ObjectKinds(&schedulingv1beta1.CompositePodGroup{})
+	require.NoError(t, err, "resolving CompositePodGroup GVK")
 	return gvks[0]
 }
 
@@ -43,28 +43,30 @@ func TestCompositePodGroupAPIServed(t *testing.T) {
 	s := compositeTestScheme(t)
 	gvk := compositeGVK(t, s)
 
-	t.Run("served when the mapper has the mapping", func(t *testing.T) {
-		mapper := apimeta.NewDefaultRESTMapper([]schema.GroupVersion{gvk.GroupVersion()})
-		mapper.Add(gvk, apimeta.RESTScopeNamespace)
-		served, err := compositePodGroupAPIServed(s, mapper)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !served {
-			t.Fatalf("expected served=true when the mapping exists")
-		}
-	})
-
-	t.Run("not served when the mapper has no mapping", func(t *testing.T) {
-		// Empty mapper returns a no-match error, which must be treated as
+	cases := map[string]struct {
+		mapper     apimeta.RESTMapper
+		wantServed bool
+	}{
+		"served when the mapper has the mapping": {
+			mapper: func() apimeta.RESTMapper {
+				m := apimeta.NewDefaultRESTMapper([]schema.GroupVersion{gvk.GroupVersion()})
+				m.Add(gvk, apimeta.RESTScopeNamespace)
+				return m
+			}(),
+			wantServed: true,
+		},
+		// An empty mapper returns a no-match error, which must be treated as
 		// "not served" rather than a hard failure.
-		mapper := apimeta.NewDefaultRESTMapper(nil)
-		served, err := compositePodGroupAPIServed(s, mapper)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if served {
-			t.Fatalf("expected served=false when the mapping is absent")
-		}
-	})
+		"not served when the mapper has no mapping": {
+			mapper:     apimeta.NewDefaultRESTMapper(nil),
+			wantServed: false,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			served, err := compositePodGroupAPIServed(s, tc.mapper)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantServed, served)
+		})
+	}
 }

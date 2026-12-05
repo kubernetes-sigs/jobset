@@ -20,7 +20,6 @@ import (
 	"context"
 	"fmt"
 
-	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
 	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -179,7 +178,7 @@ func leafPodGroupFromTemplate(workload *schedulingv1beta1.Workload, tmpl *schedu
 	}
 }
 
-func (r *JobSetReconciler) ensureCompositePodGroup(ctx context.Context, js *jobset.JobSet, cpg *schedulingv1alpha3.CompositePodGroup) error {
+func (r *JobSetReconciler) ensureCompositePodGroup(ctx context.Context, js *jobset.JobSet, cpg *schedulingv1beta1.CompositePodGroup) error {
 	log := ctrl.LoggerFrom(ctx)
 	if err := ctrl.SetControllerReference(js, cpg, r.Scheme); err != nil {
 		return fmt.Errorf("setting controller reference on CompositePodGroup %s: %w", cpg.Name, err)
@@ -189,7 +188,7 @@ func (r *JobSetReconciler) ensureCompositePodGroup(ctx context.Context, js *jobs
 	}
 	cpg.Labels[jobset.JobSetNameKey] = js.Name
 
-	existing := &schedulingv1alpha3.CompositePodGroup{}
+	existing := &schedulingv1beta1.CompositePodGroup{}
 	err := r.Get(ctx, client.ObjectKeyFromObject(cpg), existing)
 	if apierrors.IsNotFound(err) {
 		log.V(2).Info("Creating CompositePodGroup", "compositePodGroup", cpg.Name)
@@ -262,7 +261,7 @@ func (r *JobSetReconciler) ensureLeafPodGroup(ctx context.Context, js *jobset.Jo
 // deleteSchedulingObjects via the same label.
 func (r *JobSetReconciler) deleteCompositePodGroups(ctx context.Context, js *jobset.JobSet) error {
 	log := ctrl.LoggerFrom(ctx)
-	var cpgList schedulingv1alpha3.CompositePodGroupList
+	var cpgList schedulingv1beta1.CompositePodGroupList
 	if err := r.List(ctx, &cpgList, client.InNamespace(js.Namespace),
 		client.MatchingLabels{jobset.JobSetNameKey: js.Name}); err != nil {
 		return fmt.Errorf("listing CompositePodGroups: %w", err)
@@ -307,7 +306,7 @@ func (r *JobSetReconciler) compositeObjectsReady(ctx context.Context, js *jobset
 		for i := range tmpls {
 			cpgName := compositeObjectName(js, tmpls[i].Name)
 			if !visit(func() (metav1.Object, error) {
-				o := &schedulingv1alpha3.CompositePodGroup{}
+				o := &schedulingv1beta1.CompositePodGroup{}
 				return o, r.Get(ctx, client.ObjectKey{Name: cpgName, Namespace: js.Namespace}, o)
 			}) {
 				return false

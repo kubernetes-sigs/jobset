@@ -28,9 +28,12 @@ import (
 	"github.com/onsi/gomega"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	eventsv1 "k8s.io/api/events/v1"
 	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
+	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
@@ -38,6 +41,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
+	"sigs.k8s.io/jobset/pkg/constants"
 	"sigs.k8s.io/jobset/pkg/controllers"
 	"sigs.k8s.io/jobset/pkg/features"
 	testingutil "sigs.k8s.io/jobset/pkg/util/testing"
@@ -592,7 +596,7 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
 						},
 						SchedulingConstraints: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-							Topology: []schedulingv1alpha3.TopologyConstraint{
+							Topology: []schedulingv1alpha3.WorkloadTopologyConstraint{
 								{Key: "topology.kubernetes.io/rack"},
 							},
 						},
@@ -1928,7 +1932,7 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling DRA ResourceClaims integratio
 								Gang: &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{},
 							},
 							SchedulingConstraints: &schedulingv1alpha3.WorkloadPodGroupSchedulingConstraints{
-								Topology: []schedulingv1alpha3.TopologyConstraint{
+								Topology: []schedulingv1alpha3.WorkloadTopologyConstraint{
 									{Key: "topology.kubernetes.io/rack"},
 								},
 							},
@@ -2064,6 +2068,9 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling DRA ResourceClaims integratio
 
 var _ = ginkgo.Describe("Workload-Aware Scheduling gang of gangs integration", func() {
 	ginkgo.BeforeEach(func() {
+		if !compositePodGroupAPIServed {
+			ginkgo.Skip("the envtest apiserver does not serve the scheduling.k8s.io/v1beta1 CompositePodGroup API (Kubernetes 1.38+ envtest binaries are not published yet)")
+		}
 		features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.JobSetWorkloadAwareSchedulingAPI, true)
 		features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.JobSetGangOfGangs, true)
 	})
@@ -2122,7 +2129,7 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling gang of gangs integration", f
 			g.Expect(leaderLeaf.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(fallback.Name)))
 			g.Expect(leaderLeaf.Spec.SchedulingPolicy.Basic).NotTo(gomega.BeNil())
 
-			var cpgList schedulingv1alpha3.CompositePodGroupList
+			var cpgList schedulingv1beta1.CompositePodGroupList
 			g.Expect(k8sClient.List(ctx, &cpgList, client.InNamespace(nsObj.Name))).To(gomega.Succeed())
 			g.Expect(cpgList.Items).To(gomega.HaveLen(3))
 		}, timeout, interval).Should(gomega.Succeed())
@@ -2193,7 +2200,7 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling gang of gangs integration", f
 			&jobset.JobSetScheduling{
 				SchedulingPolicy: gang(),
 				SchedulingConstraints: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-					Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
+					Topology: []schedulingv1alpha3.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
 				},
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 					{
@@ -2203,7 +2210,7 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling gang of gangs integration", f
 					{
 						TargetReplicatedJobs: []string{"workers"},
 						SchedulingConstraints: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-							Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "topology.kubernetes.io/rack"}},
+							Topology: []schedulingv1alpha3.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/rack"}},
 						},
 						DisruptionMode: &schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode{All: &schedulingv1alpha3.WorkloadCompositePodGroupAllDisruptionMode{}},
 					},
@@ -2252,7 +2259,7 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling gang of gangs integration", f
 						Job: &jobset.JobScheduling{
 							SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{}},
 							SchedulingConstraints: &schedulingv1alpha3.WorkloadPodGroupSchedulingConstraints{
-								Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "topology.kubernetes.io/rack"}},
+								Topology: []schedulingv1alpha3.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/rack"}},
 							},
 							ResourceClaims: []schedulingv1alpha3.WorkloadPodGroupResourceClaim{
 								{Name: "tpu-slice", ResourceClaimTemplateName: ptr.To("tpu-template")},
@@ -2278,6 +2285,59 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling gang of gangs integration", f
 				g.Expect(leaf.Spec.ResourceClaims[0].Name).To(gomega.Equal("tpu-slice"))
 			}
 		}, timeout, interval).Should(gomega.Succeed())
+	})
+})
+
+var _ = ginkgo.Describe("Workload-Aware Scheduling gang of gangs without the CompositePodGroup API", func() {
+	ginkgo.BeforeEach(func() {
+		if compositePodGroupAPIServed {
+			ginkgo.Skip("the envtest apiserver serves the CompositePodGroup API; the not-served path is not reachable")
+		}
+		features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.JobSetWorkloadAwareSchedulingAPI, true)
+		features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.JobSetGangOfGangs, true)
+	})
+
+	// KEP-969: admission does not pre-check the CompositePodGroup API. The JobSet
+	// is admitted and the controller reports a per-JobSet reconcile error instead
+	// of creating a Workload whose tree can never be materialized.
+	ginkgo.It("admits the JobSet and reports a reconcile error without creating scheduling objects or Jobs", func() {
+		nsObj := createTestNamespace(ctx, "sched-gog-noapi-")
+		defer func() {
+			gomega.Expect(testutil.DeleteNamespace(ctx, k8sClient, nsObj)).To(gomega.Succeed())
+		}()
+
+		js := makeSchedulingJobSet("gog-noapi", nsObj.Name,
+			[]jobset.ReplicatedJob{makeRJob("workers", 1, 1, 1)},
+			&jobset.JobSetScheduling{})
+		gomega.Expect(k8sClient.Create(ctx, js)).To(gomega.Succeed())
+
+		ginkgo.By("checking that a SchedulingObjectsReconcileFailed warning names the missing API")
+		gomega.Eventually(func(g gomega.Gomega) {
+			var eventList eventsv1.EventList
+			g.Expect(k8sClient.List(ctx, &eventList, client.InNamespace(nsObj.Name), client.MatchingFieldsSelector{
+				Selector: fields.AndSelectors(
+					fields.OneTermEqualSelector("regarding.kind", "JobSet"),
+					fields.OneTermEqualSelector("regarding.name", js.Name),
+					fields.OneTermEqualSelector("reason", constants.SchedulingObjectsReconcileFailedReason),
+				),
+			})).To(gomega.Succeed())
+			g.Expect(eventList.Items).NotTo(gomega.BeEmpty())
+			g.Expect(eventList.Items[0].Type).To(gomega.Equal(corev1.EventTypeWarning))
+			g.Expect(eventList.Items[0].Note).To(gomega.ContainSubstring("CompositePodGroup API"))
+		}, timeout, interval).Should(gomega.Succeed())
+
+		ginkgo.By("checking that no Workload, PodGroup, or Job was created")
+		gomega.Consistently(func(g gomega.Gomega) {
+			var workloads schedulingv1beta1.WorkloadList
+			g.Expect(k8sClient.List(ctx, &workloads, client.InNamespace(nsObj.Name))).To(gomega.Succeed())
+			g.Expect(workloads.Items).To(gomega.BeEmpty())
+			var podGroups schedulingv1beta1.PodGroupList
+			g.Expect(k8sClient.List(ctx, &podGroups, client.InNamespace(nsObj.Name))).To(gomega.Succeed())
+			g.Expect(podGroups.Items).To(gomega.BeEmpty())
+			var jobs batchv1.JobList
+			g.Expect(k8sClient.List(ctx, &jobs, client.InNamespace(nsObj.Name))).To(gomega.Succeed())
+			g.Expect(jobs.Items).To(gomega.BeEmpty())
+		}, 2*time.Second, interval).Should(gomega.Succeed())
 	})
 })
 
@@ -2424,10 +2484,10 @@ func getPodGroupByTemplate(ctx context.Context, g gomega.Gomega, ns, template st
 
 // getCompositePodGroupByTemplate returns the single CompositePodGroup
 // materialized from the named template (spec.workloadRef.templateName).
-func getCompositePodGroupByTemplate(ctx context.Context, g gomega.Gomega, ns, template string) schedulingv1alpha3.CompositePodGroup {
-	var cpgList schedulingv1alpha3.CompositePodGroupList
+func getCompositePodGroupByTemplate(ctx context.Context, g gomega.Gomega, ns, template string) schedulingv1beta1.CompositePodGroup {
+	var cpgList schedulingv1beta1.CompositePodGroupList
 	g.Expect(k8sClient.List(ctx, &cpgList, client.InNamespace(ns))).To(gomega.Succeed())
-	var matches []schedulingv1alpha3.CompositePodGroup
+	var matches []schedulingv1beta1.CompositePodGroup
 	for _, cpg := range cpgList.Items {
 		if cpg.Spec.WorkloadRef != nil && cpg.Spec.WorkloadRef.TemplateName == template {
 			matches = append(matches, cpg)

@@ -18,7 +18,7 @@ limitations under the License.
 package v1alpha2
 
 import (
-	v1alpha3 "k8s.io/api/scheduling/v1alpha3"
+	v1 "k8s.io/api/scheduling/v1"
 )
 
 // JobSchedulingApplyConfiguration represents a declarative configuration of the JobScheduling type for use
@@ -33,14 +33,14 @@ import (
 type JobSchedulingApplyConfiguration struct {
 	// schedulingPolicy defines the scheduling policy (basic or gang) applied to each
 	// replica of the targeted ReplicatedJobs.
-	SchedulingPolicy *v1alpha3.WorkloadPodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
+	SchedulingPolicy *v1.WorkloadPodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
 	// schedulingConstraints defines topology constraints applied to each replica of
 	// the targeted ReplicatedJobs.
-	SchedulingConstraints *v1alpha3.WorkloadPodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
+	SchedulingConstraints *v1.WorkloadPodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
 	// disruptionMode defines how pods within a single replica can be disrupted.
-	DisruptionMode *v1alpha3.WorkloadPodGroupDisruptionMode `json:"disruptionMode,omitempty"`
+	DisruptionMode *v1.WorkloadPodGroupDisruptionMode `json:"disruptionMode,omitempty"`
 	// resourceClaims defines claims shared by all pods in each Job's PodGroup.
-	ResourceClaims []v1alpha3.WorkloadPodGroupResourceClaim `json:"resourceClaims,omitempty"`
+	ResourceClaims []v1.WorkloadPodGroupResourceClaim `json:"resourceClaims,omitempty"`
 }
 
 // JobSchedulingApplyConfiguration constructs a declarative configuration of the JobScheduling type for use with
@@ -52,7 +52,7 @@ func JobScheduling() *JobSchedulingApplyConfiguration {
 // WithSchedulingPolicy sets the SchedulingPolicy field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the SchedulingPolicy field is set to the value of the last call.
-func (b *JobSchedulingApplyConfiguration) WithSchedulingPolicy(value v1alpha3.WorkloadPodGroupSchedulingPolicy) *JobSchedulingApplyConfiguration {
+func (b *JobSchedulingApplyConfiguration) WithSchedulingPolicy(value v1.WorkloadPodGroupSchedulingPolicy) *JobSchedulingApplyConfiguration {
 	b.SchedulingPolicy = &value
 	return b
 }
@@ -60,7 +60,7 @@ func (b *JobSchedulingApplyConfiguration) WithSchedulingPolicy(value v1alpha3.Wo
 // WithSchedulingConstraints sets the SchedulingConstraints field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the SchedulingConstraints field is set to the value of the last call.
-func (b *JobSchedulingApplyConfiguration) WithSchedulingConstraints(value v1alpha3.WorkloadPodGroupSchedulingConstraints) *JobSchedulingApplyConfiguration {
+func (b *JobSchedulingApplyConfiguration) WithSchedulingConstraints(value v1.WorkloadPodGroupSchedulingConstraints) *JobSchedulingApplyConfiguration {
 	b.SchedulingConstraints = &value
 	return b
 }
@@ -68,7 +68,7 @@ func (b *JobSchedulingApplyConfiguration) WithSchedulingConstraints(value v1alph
 // WithDisruptionMode sets the DisruptionMode field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the DisruptionMode field is set to the value of the last call.
-func (b *JobSchedulingApplyConfiguration) WithDisruptionMode(value v1alpha3.WorkloadPodGroupDisruptionMode) *JobSchedulingApplyConfiguration {
+func (b *JobSchedulingApplyConfiguration) WithDisruptionMode(value v1.WorkloadPodGroupDisruptionMode) *JobSchedulingApplyConfiguration {
 	b.DisruptionMode = &value
 	return b
 }
@@ -76,7 +76,7 @@ func (b *JobSchedulingApplyConfiguration) WithDisruptionMode(value v1alpha3.Work
 // WithResourceClaims adds the given value to the ResourceClaims field in the declarative configuration
 // and returns the receiver, so that objects can be build by chaining "With" function invocations.
 // If called multiple times, values provided by each call will be appended to the ResourceClaims field.
-func (b *JobSchedulingApplyConfiguration) WithResourceClaims(values ...v1alpha3.WorkloadPodGroupResourceClaim) *JobSchedulingApplyConfiguration {
+func (b *JobSchedulingApplyConfiguration) WithResourceClaims(values ...v1.WorkloadPodGroupResourceClaim) *JobSchedulingApplyConfiguration {
 	for i := range values {
 		b.ResourceClaims = append(b.ResourceClaims, values[i])
 	}

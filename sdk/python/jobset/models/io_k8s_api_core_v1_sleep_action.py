@@ -26,7 +26,7 @@ class IoK8sApiCoreV1SleepAction(BaseModel):
     """
     SleepAction describes a \"sleep\" action.
     """ # noqa: E501
-    seconds: StrictInt = Field(description="Seconds is the number of seconds to sleep.")
+    seconds: StrictInt = Field(description="seconds is the number of seconds to sleep.")
     __properties: ClassVar[List[str]] = ["seconds"]
 
     model_config = ConfigDict(

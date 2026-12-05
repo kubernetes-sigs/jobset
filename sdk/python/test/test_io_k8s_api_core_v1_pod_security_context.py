@@ -51,6 +51,11 @@ class TestIoK8sApiCoreV1PodSecurityContext(unittest.TestCase):
                     user = '', ),
                 seccomp_profile = jobset.models.io/k8s/api/core/v1/seccomp_profile.io.k8s.api.core.v1.SeccompProfile(
                     localhost_profile = '', 
+                    oci = jobset.models.io/k8s/api/core/v1/security_profile_oci.io.k8s.api.core.v1.SecurityProfileOCI(
+                        base_profile = jobset.models.io/k8s/api/core/v1/security_profile_oci_base.io.k8s.api.core.v1.SecurityProfileOCIBase(
+                            localhost_profile = '', 
+                            type = '', ), 
+                        ref = '', ), 
                     type = '', ),
                 supplemental_groups = [
                     56

@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -32,38 +34,23 @@ func TestCompositeNodeNameLength(t *testing.T) {
 	for name, base := range cases {
 		t.Run(name, func(t *testing.T) {
 			got := compositeNodeName(base)
-			if len(got) > maxPodGroupNameLength {
-				t.Fatalf("compositeNodeName(%q) = %q (len %d) exceeds %d", base, got, len(got), maxPodGroupNameLength)
-			}
-			if !strings.HasSuffix(got, compositeNameSuffix) {
-				t.Fatalf("compositeNodeName(%q) = %q missing %q suffix", base, got, compositeNameSuffix)
-			}
-			if got != compositeNodeName(base) {
-				t.Fatalf("compositeNodeName(%q) is not deterministic", base)
-			}
+			assert.LessOrEqual(t, len(got), maxPodGroupNameLength, "compositeNodeName(%q) = %q exceeds the limit", base, got)
+			assert.True(t, strings.HasSuffix(got, compositeNameSuffix), "compositeNodeName(%q) = %q missing %q suffix", base, got, compositeNameSuffix)
+			assert.Equal(t, got, compositeNodeName(base), "compositeNodeName(%q) is not deterministic", base)
 		})
 	}
-	if compositeNodeName("0-driver") != "0-driver-cpg" {
-		t.Errorf("a short base must keep its readable form")
-	}
+	assert.Equal(t, "0-driver-cpg", compositeNodeName("0-driver"), "a short base must keep its readable form")
 }
 
 func TestBoundedTemplateName(t *testing.T) {
-	if got := boundedTemplateName("0-launcher-node"); got != "0-launcher-node" {
-		t.Errorf("short name changed: %q", got)
-	}
+	assert.Equal(t, "0-launcher-node", boundedTemplateName("0-launcher-node"), "short name changed")
 	long1 := "0-" + strings.Repeat("x", 70)
 	long2 := "0-" + strings.Repeat("x", 69) + "y"
 	got1, got2 := boundedTemplateName(long1), boundedTemplateName(long2)
-	if len(got1) > maxPodGroupNameLength || len(got2) > maxPodGroupNameLength {
-		t.Fatalf("truncated names exceed the limit: %q, %q", got1, got2)
-	}
-	if got1 == got2 {
-		t.Errorf("names that differ only past the truncation point must stay distinct")
-	}
-	if got1 != boundedTemplateName(long1) {
-		t.Errorf("boundedTemplateName is not deterministic")
-	}
+	require.LessOrEqual(t, len(got1), maxPodGroupNameLength, "truncated name exceeds the limit: %q", got1)
+	require.LessOrEqual(t, len(got2), maxPodGroupNameLength, "truncated name exceeds the limit: %q", got2)
+	assert.NotEqual(t, got1, got2, "names that differ only past the truncation point must stay distinct")
+	assert.Equal(t, got1, boundedTemplateName(long1), "boundedTemplateName is not deterministic")
 }
 
 func TestCompositeObjectName(t *testing.T) {
@@ -71,26 +58,18 @@ func TestCompositeObjectName(t *testing.T) {
 	wl := workloadName(js)
 
 	root := compositeObjectName(js, compositeRootTemplateName(js))
-	if !strings.HasPrefix(root, wl+"-") || strings.Contains(root, "cpg") {
-		t.Errorf("root object %q should be <workload-name>-<hash> without the template segment", root)
-	}
+	assert.True(t, strings.HasPrefix(root, wl+"-") && !strings.Contains(root, "cpg"),
+		"root object %q should be <workload-name>-<hash> without the template segment", root)
 	leaf := compositeObjectName(js, "0-driver")
-	if !strings.HasPrefix(leaf, wl+"-0-driver-") {
-		t.Errorf("leaf object %q should be <workload-name>-<template-name>-<hash>", leaf)
-	}
-	if leaf == compositeObjectName(js, "0-driver-cpg") {
-		t.Errorf("a group and its shared leaf must get distinct object names")
-	}
+	assert.True(t, strings.HasPrefix(leaf, wl+"-0-driver-"), "leaf object %q should be <workload-name>-<template-name>-<hash>", leaf)
+	assert.NotEqual(t, compositeObjectName(js, "0-driver-cpg"), leaf, "a group and its shared leaf must get distinct object names")
 	other := &jobset.JobSet{ObjectMeta: metav1.ObjectMeta{Name: "js", Namespace: "other"}}
-	if compositeObjectName(other, "0-driver") == leaf {
-		t.Errorf("the same template in another namespace must hash differently")
-	}
+	assert.NotEqual(t, leaf, compositeObjectName(other, "0-driver"), "the same template in another namespace must hash differently")
 
 	longJS := &jobset.JobSet{ObjectMeta: metav1.ObjectMeta{Name: strings.Repeat("j", 50), Namespace: "ns"}}
 	for _, tmpl := range []string{compositeRootTemplateName(longJS), "0-" + strings.Repeat("w", 60), "workers-7"} {
-		if got := compositeObjectName(longJS, tmpl); len(got) > maxPodGroupNameLength {
-			t.Errorf("compositeObjectName(%q) = %q exceeds %d", tmpl, got, maxPodGroupNameLength)
-		}
+		got := compositeObjectName(longJS, tmpl)
+		assert.LessOrEqual(t, len(got), maxPodGroupNameLength, "compositeObjectName(%q) = %q exceeds the limit", tmpl, got)
 	}
 }
 
@@ -139,9 +118,7 @@ func TestCompositeTreeNeedsRecreation(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			if got := compositeTreeNeedsRecreation(tc.existing, base); got != tc.want {
-				t.Fatalf("compositeTreeNeedsRecreation = %v, want %v", got, tc.want)
-			}
+			assert.Equal(t, tc.want, compositeTreeNeedsRecreation(tc.existing, base))
 		})
 	}
 }

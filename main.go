@@ -27,7 +27,6 @@ import (
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
-	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
 	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -66,7 +65,6 @@ func init() {
 	utilruntime.Must(jobset.AddToScheme(scheme))
 	utilruntime.Must(configapi.AddToScheme(scheme))
 	utilruntime.Must(schedulingv1beta1.AddToScheme(scheme))
-	utilruntime.Must(schedulingv1alpha3.AddToScheme(scheme))
 
 	//+kubebuilder:scaffold:scheme
 }

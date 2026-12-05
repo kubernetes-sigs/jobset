@@ -50,9 +50,8 @@ class TestIoK8sApiCoreV1ScaleIOVolumeSource(unittest.TestCase):
         else:
             return IoK8sApiCoreV1ScaleIOVolumeSource(
                 gateway = '',
-                secret_ref = jobset.models.io/k8s/api/core/v1/local_object_reference.io.k8s.api.core.v1.LocalObjectReference(
-                    name = '', ),
                 system = '',
+                volume_name = '',
         )
         """
 

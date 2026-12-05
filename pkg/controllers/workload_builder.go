@@ -114,7 +114,7 @@ func mapCompositeConstraintsInput(constraints *schedulingv1alpha3.WorkloadCompos
 	}
 	return workloadbuilder.ConstraintsInput{
 		PodGroupData: &schedulingv1alpha3.WorkloadPodGroupSchedulingConstraints{
-			Topology: append([]schedulingv1alpha3.TopologyConstraint(nil), constraints.Topology...),
+			Topology: append([]schedulingv1alpha3.WorkloadTopologyConstraint(nil), constraints.Topology...),
 		},
 		PathElements: pathElements,
 	}

@@ -22,6 +22,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
 	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
 	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
@@ -107,10 +109,10 @@ func TestBuildCompositeWorkloadUniformTree(t *testing.T) {
 		return jobset.DependsOn{Name: name, Status: jobset.DependencyReady}
 	}
 	rack := &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-		Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "example.com/rack"}},
+		Topology: []schedulingv1alpha3.WorkloadTopologyConstraint{{Key: "example.com/rack"}},
 	}
 	zone := &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-		Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
+		Topology: []schedulingv1alpha3.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
 	}
 
 	cases := map[string]struct {
@@ -250,18 +252,10 @@ func TestBuildCompositeWorkloadUniformTree(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			wl, err := buildCompositeWorkload(tc.js)
-			if err != nil {
-				t.Fatalf("buildCompositeWorkload: %v", err)
-			}
-			if len(wl.Spec.PodGroupTemplates) != 0 {
-				t.Errorf("expected no top-level PodGroupTemplates, got %d", len(wl.Spec.PodGroupTemplates))
-			}
-			if len(wl.Spec.CompositePodGroupTemplates) != 1 {
-				t.Fatalf("expected exactly 1 root CompositePodGroupTemplate, got %d", len(wl.Spec.CompositePodGroupTemplates))
-			}
-			if diff := cmp.Diff(tc.want, describeComposite(wl.Spec.CompositePodGroupTemplates[0])); diff != "" {
-				t.Errorf("unexpected tree (-want +got):\n%s", diff)
-			}
+			require.NoError(t, err)
+			assert.Empty(t, wl.Spec.PodGroupTemplates, "expected no top-level PodGroupTemplates")
+			require.Len(t, wl.Spec.CompositePodGroupTemplates, 1, "expected exactly 1 root CompositePodGroupTemplate")
+			assert.Empty(t, cmp.Diff(tc.want, describeComposite(wl.Spec.CompositePodGroupTemplates[0])), "unexpected tree (-want +got)")
 		})
 	}
 }
@@ -281,20 +275,17 @@ func TestCompositeEntryDisruptionModeOnGroup(t *testing.T) {
 		},
 	)
 	wl, err := buildCompositeWorkload(js)
-	if err != nil {
-		t.Fatalf("buildCompositeWorkload: %v", err)
-	}
+	require.NoError(t, err)
 	groups := wl.Spec.CompositePodGroupTemplates[0].CompositePodGroupTemplates
-	if dm := groups[0].DisruptionMode; dm == nil || dm.Single == nil {
-		t.Errorf("leader group disruptionMode = %+v, want Single", dm)
+	require.Len(t, groups, 2)
+	if assert.NotNil(t, groups[0].DisruptionMode, "leader group disruptionMode") {
+		assert.NotNil(t, groups[0].DisruptionMode.Single, "leader group disruptionMode should be Single")
 	}
-	if dm := groups[1].DisruptionMode; dm == nil || dm.All == nil {
-		t.Errorf("worker group disruptionMode = %+v, want All", dm)
+	if assert.NotNil(t, groups[1].DisruptionMode, "worker group disruptionMode") {
+		assert.NotNil(t, groups[1].DisruptionMode.All, "worker group disruptionMode should be All")
 	}
 	for _, g := range groups {
-		if dm := g.PodGroupTemplates[0].DisruptionMode; dm != nil {
-			t.Errorf("leaf %s disruptionMode = %+v, want unset (it belongs to the group)", g.PodGroupTemplates[0].Name, dm)
-		}
+		assert.Nil(t, g.PodGroupTemplates[0].DisruptionMode, "leaf %s disruptionMode should be unset (it belongs to the group)", g.PodGroupTemplates[0].Name)
 	}
 }
 
@@ -306,9 +297,7 @@ func TestCompositeWorkloadDriftAndPatch(t *testing.T) {
 	build := func(t *testing.T, js *jobset.JobSet) *schedulingv1beta1.Workload {
 		t.Helper()
 		wl, err := buildCompositeWorkload(js)
-		if err != nil {
-			t.Fatalf("buildCompositeWorkload: %v", err)
-		}
+		require.NoError(t, err)
 		return wl
 	}
 	sharedGroup := func(parallelism int32) *jobset.JobSet {
@@ -332,22 +321,15 @@ func TestCompositeWorkloadDriftAndPatch(t *testing.T) {
 
 	t.Run("leaf minCount change is patched in place", func(t *testing.T) {
 		existing, scaled := build(t, sharedGroup(2)), build(t, sharedGroup(4))
-		if workloadNeedsRecreation(existing, scaled) {
-			t.Fatalf("leaf minCount-only change should not need recreation")
-		}
+		require.False(t, workloadNeedsRecreation(existing, scaled), "leaf minCount-only change should not need recreation")
 		patched, changed := workloadWithPatchedMinCounts(existing, scaled)
-		if !changed {
-			t.Fatalf("leaf minCount-only change should be detected as a patch")
-		}
-		if workloadNeedsRecreation(patched, scaled) {
-			t.Errorf("patched Workload should match desired")
-		}
+		require.True(t, changed, "leaf minCount-only change should be detected as a patch")
+		assert.False(t, workloadNeedsRecreation(patched, scaled), "patched Workload should match desired")
 	})
 
 	t.Run("minGroupCount or template count change recreates", func(t *testing.T) {
-		if !workloadNeedsRecreation(build(t, perJob(2)), build(t, perJob(3))) {
-			t.Errorf("changing the replicas under job changes minGroupCount and the template count, so it must recreate")
-		}
+		assert.True(t, workloadNeedsRecreation(build(t, perJob(2)), build(t, perJob(3))),
+			"changing the replicas under job changes minGroupCount and the template count, so it must recreate")
 	})
 
 	t.Run("minGroupCount change alone recreates", func(t *testing.T) {
@@ -358,35 +340,27 @@ func TestCompositeWorkloadDriftAndPatch(t *testing.T) {
 		desired.Spec.CompositePodGroupTemplates[0].SchedulingPolicy = schedulingv1beta1.CompositePodGroupSchedulingPolicy{
 			Gang: &schedulingv1beta1.CompositeGangSchedulingPolicy{MinGroupCount: 2},
 		}
-		if !workloadNeedsRecreation(existing, desired) {
-			t.Errorf("a minGroupCount change must recreate, since upstream does not allow patching it")
-		}
-		if _, changed := workloadWithPatchedMinCounts(existing, desired); changed {
-			t.Errorf("minGroupCount must never be patched in place")
-		}
+		assert.True(t, workloadNeedsRecreation(existing, desired), "a minGroupCount change must recreate, since upstream does not allow patching it")
+		_, changed := workloadWithPatchedMinCounts(existing, desired)
+		assert.False(t, changed, "minGroupCount must never be patched in place")
 	})
 
 	t.Run("constraints dropped by the API server are not drift", func(t *testing.T) {
 		js := sharedGroup(2)
 		js.Spec.Scheduling.ReplicatedJobs[0].SchedulingConstraints = &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-			Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "example.com/rack"}},
+			Topology: []schedulingv1alpha3.WorkloadTopologyConstraint{{Key: "example.com/rack"}},
 		}
 		desired := build(t, js)
 		existing := desired.DeepCopy()
 		existing.Spec.CompositePodGroupTemplates[0].CompositePodGroupTemplates[0].SchedulingConstraints = nil
-		if workloadNeedsRecreation(existing, desired) {
-			t.Errorf("constraints stripped by a disabled upstream gate must not cause a recreate loop")
-		}
+		assert.False(t, workloadNeedsRecreation(existing, desired), "constraints stripped by a disabled upstream gate must not cause a recreate loop")
 	})
 
 	t.Run("identical trees need nothing", func(t *testing.T) {
 		existing, desired := build(t, sharedGroup(2)), build(t, sharedGroup(2))
-		if workloadNeedsRecreation(existing, desired) {
-			t.Errorf("identical trees should not need recreation")
-		}
-		if _, changed := workloadWithPatchedMinCounts(existing, desired); changed {
-			t.Errorf("identical trees should not be patched")
-		}
+		assert.False(t, workloadNeedsRecreation(existing, desired), "identical trees should not need recreation")
+		_, changed := workloadWithPatchedMinCounts(existing, desired)
+		assert.False(t, changed, "identical trees should not be patched")
 	})
 }
 
@@ -435,11 +409,10 @@ func TestCompositeFanoutCap(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			errs := validateCompositeWorkload(context.Background(), tc.js, schedulingRootPath)
-			if tc.rejected && len(errs) == 0 {
-				t.Errorf("expected rejection")
-			}
-			if !tc.rejected && len(errs) != 0 {
-				t.Errorf("expected acceptance, got %v", errs)
+			if tc.rejected {
+				assert.NotEmpty(t, errs, "expected rejection")
+			} else {
+				assert.Empty(t, errs, "expected acceptance")
 			}
 		})
 	}
@@ -462,13 +435,9 @@ func TestCompositeJobMapping(t *testing.T) {
 			},
 		},
 	)
-	if !UseGangOfGangs(js) {
-		t.Fatalf("UseGangOfGangs should be true with the gate on and spec.scheduling set")
-	}
+	require.True(t, UseGangOfGangs(js), "UseGangOfGangs should be true with the gate on and spec.scheduling set")
 	wl, err := buildWorkload(js)
-	if err != nil {
-		t.Fatalf("buildWorkload: %v", err)
-	}
+	require.NoError(t, err)
 
 	leaves := map[string]bool{}
 	var walk func(tmpls []schedulingv1beta1.CompositePodGroupTemplate)
@@ -494,15 +463,9 @@ func TestCompositeJobMapping(t *testing.T) {
 		for idx := 0; idx < int(rj.Replicas); idx++ {
 			key := rj.Name + "/" + strconv.Itoa(idx)
 			tmpl := schedulingGroupTemplateName(js, rj.Name, idx)
-			if tmpl != want[key] {
-				t.Errorf("%s: template = %q, want %q", key, tmpl, want[key])
-			}
-			if !leaves[tmpl] {
-				t.Errorf("%s: template %q is not a leaf of the compiled tree", key, tmpl)
-			}
-			if got, wantObj := schedulingPodGroupName(js, tmpl), compositeObjectName(js, tmpl); got != wantObj {
-				t.Errorf("%s: PodGroup name = %q, want the materialized leaf name %q", key, got, wantObj)
-			}
+			assert.Equal(t, want[key], tmpl, "%s: template", key)
+			assert.True(t, leaves[tmpl], "%s: template %q is not a leaf of the compiled tree", key, tmpl)
+			assert.Equal(t, compositeObjectName(js, tmpl), schedulingPodGroupName(js, tmpl), "%s: PodGroup name should be the materialized leaf name", key)
 		}
 	}
 }
@@ -515,18 +478,12 @@ func TestUseGangOfGangs(t *testing.T) {
 
 	t.Run("gate off", func(t *testing.T) {
 		features.SetFeatureGateDuringTest(t, features.JobSetGangOfGangs, false)
-		if UseGangOfGangs(topLevelOnly) {
-			t.Errorf("gate off must keep the flat models")
-		}
+		assert.False(t, UseGangOfGangs(topLevelOnly), "gate off must keep the flat models")
 	})
 	t.Run("gate on", func(t *testing.T) {
 		features.SetFeatureGateDuringTest(t, features.JobSetWorkloadAwareSchedulingAPI, true)
 		features.SetFeatureGateDuringTest(t, features.JobSetGangOfGangs, true)
-		if !UseGangOfGangs(topLevelOnly) {
-			t.Errorf("gate on must use the tree even for top-level-only scheduling")
-		}
-		if UseGangOfGangs(noScheduling) {
-			t.Errorf("a JobSet without spec.scheduling must create nothing")
-		}
+		assert.True(t, UseGangOfGangs(topLevelOnly), "gate on must use the tree even for top-level-only scheduling")
+		assert.False(t, UseGangOfGangs(noScheduling), "a JobSet without spec.scheduling must create nothing")
 	})
 }

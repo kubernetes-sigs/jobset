@@ -33,7 +33,7 @@ class IoK8sApiCoreV1ISCSIVolumeSource(BaseModel):
     initiator_name: Optional[StrictStr] = Field(default=None, description="initiatorName is the custom iSCSI Initiator Name. If initiatorName is specified with iscsiInterface simultaneously, new iSCSI interface <target portal>:<volume name> will be created for the connection.", alias="initiatorName")
     iqn: StrictStr = Field(description="iqn is the target iSCSI Qualified Name.")
     iscsi_interface: Optional[StrictStr] = Field(default=None, description="iscsiInterface is the interface Name that uses an iSCSI transport. Defaults to 'default' (tcp).", alias="iscsiInterface")
-    lun: StrictInt = Field(description="lun represents iSCSI Target Lun number.")
+    lun: Optional[StrictInt] = Field(default=None, description="lun represents iSCSI Target Lun number.")
     portals: Optional[List[StrictStr]] = Field(default=None, description="portals is the iSCSI Target Portal List. The portal is either an IP or ip_addr:port if the port is other than default (typically TCP ports 860 and 3260).")
     read_only: Optional[StrictBool] = Field(default=None, description="readOnly here will force the ReadOnly setting in VolumeMounts. Defaults to false.", alias="readOnly")
     secret_ref: Optional[IoK8sApiCoreV1LocalObjectReference] = Field(default=None, alias="secretRef")

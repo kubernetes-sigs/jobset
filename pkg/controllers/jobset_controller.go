@@ -31,7 +31,6 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
 	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -64,6 +63,13 @@ type JobSetReconciler struct {
 	Scheme *runtime.Scheme
 	Record events.EventRecorder
 	clock  clock.Clock
+
+	// compositePodGroupAPIMissing is set at setup when JobSetGangOfGangs is
+	// enabled but the cluster does not serve the scheduling.k8s.io/v1beta1
+	// CompositePodGroup API. Gang-of-gangs reconciles then fail with
+	// errCompositePodGroupAPINotServed instead of creating a Workload whose
+	// CompositePodGroup tree can never be materialized.
+	compositePodGroupAPIMissing bool
 }
 
 type childJobs struct {
@@ -403,7 +409,8 @@ func (r *JobSetReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			Owns(&schedulingv1beta1.PodGroup{})
 		if features.Enabled(features.JobSetGangOfGangs) {
 			// Only watch CompositePodGroup when the cluster actually serves the
-			// scheduling.k8s.io/v1alpha3 API. Adding the watch when the API is absent
+			// scheduling.k8s.io/v1beta1 CompositePodGroup API (Kubernetes 1.38+
+			// with the upstream CompositePodGroup feature gate enabled). Adding the watch when the API is absent
 			// fails the informer cache sync and takes the whole manager down (and with
 			// it the webhook). Skipping it keeps the manager healthy and lets
 			// gang-of-gangs reconciles surface a clear per-JobSet error instead.
@@ -412,9 +419,10 @@ func (r *JobSetReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				return err
 			}
 			if served {
-				controllerBuilder = controllerBuilder.Owns(&schedulingv1alpha3.CompositePodGroup{})
+				controllerBuilder = controllerBuilder.Owns(&schedulingv1beta1.CompositePodGroup{})
 			} else {
-				mgr.GetLogger().Info("JobSetGangOfGangs is enabled but the CompositePodGroup API (scheduling.k8s.io/v1alpha3) is not served; skipping the CompositePodGroup watch. Gang-of-gangs scheduling will fail at reconcile until the API is available.")
+				r.compositePodGroupAPIMissing = true
+				mgr.GetLogger().Info("JobSetGangOfGangs is enabled but the CompositePodGroup API (scheduling.k8s.io/v1beta1) is not served; skipping the CompositePodGroup watch. Gang-of-gangs scheduling will fail at reconcile until the API is available.")
 			}
 		}
 	}
@@ -444,11 +452,11 @@ func (r *JobSetReconciler) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 // compositePodGroupAPIServed reports whether the cluster serves the
-// scheduling.k8s.io/v1alpha3 CompositePodGroup API. A no-match from the
+// scheduling.k8s.io/v1beta1 CompositePodGroup API. A no-match from the
 // RESTMapper means the API is not served and is not an error; any other mapper
 // failure is returned to the caller.
 func compositePodGroupAPIServed(scheme *runtime.Scheme, mapper apimeta.RESTMapper) (bool, error) {
-	gvks, _, err := scheme.ObjectKinds(&schedulingv1alpha3.CompositePodGroup{})
+	gvks, _, err := scheme.ObjectKinds(&schedulingv1beta1.CompositePodGroup{})
 	if err != nil {
 		return false, err
 	}

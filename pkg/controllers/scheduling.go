@@ -15,6 +15,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -42,6 +43,10 @@ import (
 // not annotated with scheduling.k8s.io/parent-composite-podgroup: that annotation
 // refers to a CompositePodGroup, not to the owning JobSet.
 const SchedulingGroupTemplateNameKey = "scheduling.k8s.io/group-template-name"
+
+// errCompositePodGroupAPINotServed is returned when reconciling a gang-of-gangs
+// JobSet on a cluster that does not serve the CompositePodGroup API.
+var errCompositePodGroupAPINotServed = errors.New("the JobSetGangOfGangs feature gate is enabled but the cluster does not serve the scheduling.k8s.io/v1beta1 CompositePodGroup API; gang-of-gangs scheduling needs Kubernetes 1.38+ with the CompositePodGroup feature gate enabled")
 
 // UseGangOfGangs reports whether the JobSet compiles into the uniform
 // CompositePodGroup tree: the JobSetGangOfGangs gate is enabled and
@@ -237,6 +242,14 @@ func podGroupTemplatesEqualIgnoringMinCount(existing, desired *schedulingv1beta1
 // Jobs never reference objects that are missing or about to disappear.
 func (r *JobSetReconciler) reconcileSchedulingObjects(ctx context.Context, js *jobset.JobSet) error {
 	log := ctrl.LoggerFrom(ctx)
+
+	// Admission does not check for the CompositePodGroup API (KEP-969), so a
+	// gang-of-gangs JobSet can reach the controller on a cluster that does not
+	// serve it. Fail before creating a Workload whose tree can never be
+	// materialized; the caller surfaces the error as an event on the JobSet.
+	if UseGangOfGangs(js) && r.compositePodGroupAPIMissing {
+		return errCompositePodGroupAPINotServed
+	}
 
 	workload, err := buildWorkload(js)
 	if err != nil {
@@ -530,7 +543,9 @@ func (r *JobSetReconciler) deleteSchedulingObjects(ctx context.Context, js *jobs
 	// In gang-of-gangs mode the leaf PodGroups are parented to CompositePodGroups;
 	// delete the CompositePodGroups too (leaf PodGroups are removed by the
 	// label-selected loop below, same as the flat mode).
-	if features.Enabled(features.JobSetGangOfGangs) {
+	// Skip it when the API is not served: nothing can exist to delete, and the
+	// List would fail with a no-match error on every reconcile.
+	if features.Enabled(features.JobSetGangOfGangs) && !r.compositePodGroupAPIMissing {
 		if err := r.deleteCompositePodGroups(ctx, js); err != nil {
 			return err
 		}

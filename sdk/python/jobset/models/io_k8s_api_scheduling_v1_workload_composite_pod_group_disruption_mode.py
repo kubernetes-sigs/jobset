@@ -17,17 +17,18 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict
 from typing import Any, ClassVar, Dict, List, Optional
 from typing import Optional, Set
 from typing_extensions import Self
 
-class IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy(BaseModel):
+class IoK8sApiSchedulingV1WorkloadCompositePodGroupDisruptionMode(BaseModel):
     """
-    WorkloadPodGroupGangSchedulingPolicy defines the parameters for gang (all-or-nothing) scheduling.
+    IoK8sApiSchedulingV1WorkloadCompositePodGroupDisruptionMode
     """ # noqa: E501
-    min_count: Optional[StrictInt] = Field(default=None, description="minCount is the minimum number of pods that must be scheduled at the same time for the scheduler to admit the entire group. This field is optional. If it is not specified, the controller should inject a context-specific sane default (e.g., parallelism for a Job). If set, it must be a positive integer.", alias="minCount")
-    __properties: ClassVar[List[str]] = ["minCount"]
+    all: Optional[Dict[str, Any]] = None
+    single: Optional[Dict[str, Any]] = None
+    __properties: ClassVar[List[str]] = ["all", "single"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -47,7 +48,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy(BaseModel):
 
     @classmethod
     def from_json(cls, json_str: str) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy from a JSON string"""
+        """Create an instance of IoK8sApiSchedulingV1WorkloadCompositePodGroupDisruptionMode from a JSON string"""
         return cls.from_dict(json.loads(json_str))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -72,7 +73,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy(BaseModel):
 
     @classmethod
     def from_dict(cls, obj: Optional[Dict[str, Any]]) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy from a dict"""
+        """Create an instance of IoK8sApiSchedulingV1WorkloadCompositePodGroupDisruptionMode from a dict"""
         if obj is None:
             return None
 
@@ -80,7 +81,8 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "minCount": obj.get("minCount")
+            "all": obj.get("all"),
+            "single": obj.get("single")
         })
         return _obj
 

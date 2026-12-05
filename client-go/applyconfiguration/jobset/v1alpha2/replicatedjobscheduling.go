@@ -18,7 +18,7 @@ limitations under the License.
 package v1alpha2
 
 import (
-	v1alpha3 "k8s.io/api/scheduling/v1alpha3"
+	v1 "k8s.io/api/scheduling/v1"
 )
 
 // ReplicatedJobSchedulingApplyConfiguration represents a declarative configuration of the ReplicatedJobScheduling type for use
@@ -44,12 +44,12 @@ type ReplicatedJobSchedulingApplyConfiguration struct {
 	// gang.minGroupCount requires JobSetGangOfGangs, is only allowed when job is set
 	// (one child per Job replica), and cannot exceed the number of replicas; it is
 	// otherwise rejected by the validating webhook.
-	SchedulingPolicy *v1alpha3.WorkloadCompositePodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
+	SchedulingPolicy *v1.WorkloadCompositePodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
 	// schedulingConstraints defines composite-level topology constraints for the targeted
 	// ReplicatedJobs' pods.
-	SchedulingConstraints *v1alpha3.WorkloadCompositePodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
+	SchedulingConstraints *v1.WorkloadCompositePodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
 	// disruptionMode defines how pods within the targeted ReplicatedJobs can be disrupted.
-	DisruptionMode *v1alpha3.WorkloadCompositePodGroupDisruptionMode `json:"disruptionMode,omitempty"`
+	DisruptionMode *v1.WorkloadCompositePodGroupDisruptionMode `json:"disruptionMode,omitempty"`
 	// job defines job-level (replica-level) scheduling configuration,
 	// where each replica of the targeted ReplicatedJobs forms its own independent gang
 	// (i.e. one PodGroup per Job) instead of sharing a single PodGroup across every
@@ -83,7 +83,7 @@ func (b *ReplicatedJobSchedulingApplyConfiguration) WithTargetReplicatedJobs(val
 // WithSchedulingPolicy sets the SchedulingPolicy field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the SchedulingPolicy field is set to the value of the last call.
-func (b *ReplicatedJobSchedulingApplyConfiguration) WithSchedulingPolicy(value v1alpha3.WorkloadCompositePodGroupSchedulingPolicy) *ReplicatedJobSchedulingApplyConfiguration {
+func (b *ReplicatedJobSchedulingApplyConfiguration) WithSchedulingPolicy(value v1.WorkloadCompositePodGroupSchedulingPolicy) *ReplicatedJobSchedulingApplyConfiguration {
 	b.SchedulingPolicy = &value
 	return b
 }
@@ -91,7 +91,7 @@ func (b *ReplicatedJobSchedulingApplyConfiguration) WithSchedulingPolicy(value v
 // WithSchedulingConstraints sets the SchedulingConstraints field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the SchedulingConstraints field is set to the value of the last call.
-func (b *ReplicatedJobSchedulingApplyConfiguration) WithSchedulingConstraints(value v1alpha3.WorkloadCompositePodGroupSchedulingConstraints) *ReplicatedJobSchedulingApplyConfiguration {
+func (b *ReplicatedJobSchedulingApplyConfiguration) WithSchedulingConstraints(value v1.WorkloadCompositePodGroupSchedulingConstraints) *ReplicatedJobSchedulingApplyConfiguration {
 	b.SchedulingConstraints = &value
 	return b
 }
@@ -99,7 +99,7 @@ func (b *ReplicatedJobSchedulingApplyConfiguration) WithSchedulingConstraints(va
 // WithDisruptionMode sets the DisruptionMode field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the DisruptionMode field is set to the value of the last call.
-func (b *ReplicatedJobSchedulingApplyConfiguration) WithDisruptionMode(value v1alpha3.WorkloadCompositePodGroupDisruptionMode) *ReplicatedJobSchedulingApplyConfiguration {
+func (b *ReplicatedJobSchedulingApplyConfiguration) WithDisruptionMode(value v1.WorkloadCompositePodGroupDisruptionMode) *ReplicatedJobSchedulingApplyConfiguration {
 	b.DisruptionMode = &value
 	return b
 }

@@ -242,19 +242,19 @@ func schema_jobset_api_jobset_v1alpha2_JobScheduling(ref common.ReferenceCallbac
 					"schedulingPolicy": {
 						SchemaProps: spec.SchemaProps{
 							Description: "schedulingPolicy defines the scheduling policy (basic or gang) applied to each replica of the targeted ReplicatedJobs.",
-							Ref:         ref("k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupSchedulingPolicy"),
+							Ref:         ref("k8s.io/api/scheduling/v1.WorkloadPodGroupSchedulingPolicy"),
 						},
 					},
 					"schedulingConstraints": {
 						SchemaProps: spec.SchemaProps{
 							Description: "schedulingConstraints defines topology constraints applied to each replica of the targeted ReplicatedJobs.",
-							Ref:         ref("k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupSchedulingConstraints"),
+							Ref:         ref("k8s.io/api/scheduling/v1.WorkloadPodGroupSchedulingConstraints"),
 						},
 					},
 					"disruptionMode": {
 						SchemaProps: spec.SchemaProps{
 							Description: "disruptionMode defines how pods within a single replica can be disrupted.",
-							Ref:         ref("k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupDisruptionMode"),
+							Ref:         ref("k8s.io/api/scheduling/v1.WorkloadPodGroupDisruptionMode"),
 						},
 					},
 					"resourceClaims": {
@@ -269,7 +269,7 @@ func schema_jobset_api_jobset_v1alpha2_JobScheduling(ref common.ReferenceCallbac
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
-										Ref: ref("k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupResourceClaim"),
+										Ref: ref("k8s.io/api/scheduling/v1.WorkloadPodGroupResourceClaim"),
 									},
 								},
 							},
@@ -279,7 +279,7 @@ func schema_jobset_api_jobset_v1alpha2_JobScheduling(ref common.ReferenceCallbac
 			},
 		},
 		Dependencies: []string{
-			"k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupDisruptionMode", "k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupResourceClaim", "k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupSchedulingConstraints", "k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupSchedulingPolicy"},
+			"k8s.io/api/scheduling/v1.WorkloadPodGroupDisruptionMode", "k8s.io/api/scheduling/v1.WorkloadPodGroupResourceClaim", "k8s.io/api/scheduling/v1.WorkloadPodGroupSchedulingConstraints", "k8s.io/api/scheduling/v1.WorkloadPodGroupSchedulingPolicy"},
 	}
 }
 
@@ -391,19 +391,19 @@ func schema_jobset_api_jobset_v1alpha2_JobSetScheduling(ref common.ReferenceCall
 					"schedulingPolicy": {
 						SchemaProps: spec.SchemaProps{
 							Description: "schedulingPolicy defines the composite-level scheduling policy for the entire JobSet. Defaults to Gang when spec.scheduling is set but schedulingPolicy is nil and replicatedJobs is not set. Top-level scheduling, including this defaulted top-level gang, is forbidden with sequenced startup (DependsOn or an InOrder StartupPolicy), since a single PodGroup spanning the whole JobSet could never reach its minCount while Jobs are created sequentially. Configure Gang policies under replicatedJobs instead in that case. Mutually exclusive with replicatedJobs unless JobSetGangOfGangs is enabled: see the type-level comment. With JobSetGangOfGangs enabled it configures the root CompositePodGroup and, when nil, defaults to Basic if only replicatedJobs is set and to Gang otherwise. gang.minGroupCount requires JobSetGangOfGangs and cannot exceed the number of groups under the root; it is otherwise rejected by the validating webhook.",
-							Ref:         ref("k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingPolicy"),
+							Ref:         ref("k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingPolicy"),
 						},
 					},
 					"schedulingConstraints": {
 						SchemaProps: spec.SchemaProps{
 							Description: "schedulingConstraints defines composite-level topology constraints for the entire JobSet. Mutually exclusive with replicatedJobs unless JobSetGangOfGangs is enabled: see the type-level comment.",
-							Ref:         ref("k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingConstraints"),
+							Ref:         ref("k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingConstraints"),
 						},
 					},
 					"disruptionMode": {
 						SchemaProps: spec.SchemaProps{
 							Description: "disruptionMode defines how the entire composite group can be disrupted. Mutually exclusive with replicatedJobs unless JobSetGangOfGangs is enabled: see the type-level comment.",
-							Ref:         ref("k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupDisruptionMode"),
+							Ref:         ref("k8s.io/api/scheduling/v1.WorkloadCompositePodGroupDisruptionMode"),
 						},
 					},
 					"replicatedJobs": {
@@ -428,7 +428,7 @@ func schema_jobset_api_jobset_v1alpha2_JobSetScheduling(ref common.ReferenceCall
 			},
 		},
 		Dependencies: []string{
-			"k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupDisruptionMode", "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingConstraints", "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingPolicy", "sigs.k8s.io/jobset/api/jobset/v1alpha2.ReplicatedJobScheduling"},
+			"k8s.io/api/scheduling/v1.WorkloadCompositePodGroupDisruptionMode", "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingConstraints", "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingPolicy", "sigs.k8s.io/jobset/api/jobset/v1alpha2.ReplicatedJobScheduling"},
 	}
 }
 
@@ -791,19 +791,19 @@ func schema_jobset_api_jobset_v1alpha2_ReplicatedJobScheduling(ref common.Refere
 					"schedulingPolicy": {
 						SchemaProps: spec.SchemaProps{
 							Description: "schedulingPolicy defines the composite-level scheduling policy (basic or gang) for jobs created by the targeted ReplicatedJobs. Defaults to Gang when not specified. gang.minGroupCount requires JobSetGangOfGangs, is only allowed when job is set (one child per Job replica), and cannot exceed the number of replicas; it is otherwise rejected by the validating webhook.",
-							Ref:         ref("k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingPolicy"),
+							Ref:         ref("k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingPolicy"),
 						},
 					},
 					"schedulingConstraints": {
 						SchemaProps: spec.SchemaProps{
 							Description: "schedulingConstraints defines composite-level topology constraints for the targeted ReplicatedJobs' pods.",
-							Ref:         ref("k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingConstraints"),
+							Ref:         ref("k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingConstraints"),
 						},
 					},
 					"disruptionMode": {
 						SchemaProps: spec.SchemaProps{
 							Description: "disruptionMode defines how pods within the targeted ReplicatedJobs can be disrupted.",
-							Ref:         ref("k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupDisruptionMode"),
+							Ref:         ref("k8s.io/api/scheduling/v1.WorkloadCompositePodGroupDisruptionMode"),
 						},
 					},
 					"job": {
@@ -817,7 +817,7 @@ func schema_jobset_api_jobset_v1alpha2_ReplicatedJobScheduling(ref common.Refere
 			},
 		},
 		Dependencies: []string{
-			"k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupDisruptionMode", "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingConstraints", "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingPolicy", "sigs.k8s.io/jobset/api/jobset/v1alpha2.JobScheduling"},
+			"k8s.io/api/scheduling/v1.WorkloadCompositePodGroupDisruptionMode", "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingConstraints", "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingPolicy", "sigs.k8s.io/jobset/api/jobset/v1alpha2.JobScheduling"},
 	}
 }
 

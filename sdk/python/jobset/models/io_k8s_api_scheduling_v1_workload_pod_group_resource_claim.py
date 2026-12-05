@@ -17,18 +17,19 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
-from typing_extensions import Annotated
 from typing import Optional, Set
 from typing_extensions import Self
 
-class IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupGangSchedulingPolicy(BaseModel):
+class IoK8sApiSchedulingV1WorkloadPodGroupResourceClaim(BaseModel):
     """
-    IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupGangSchedulingPolicy
+    WorkloadPodGroupResourceClaim references a dynamic resource claim that is shared across pods in the group.
     """ # noqa: E501
-    min_group_count: Optional[Annotated[int, Field(strict=True, ge=1)]] = Field(default=None, alias="minGroupCount")
-    __properties: ClassVar[List[str]] = ["minGroupCount"]
+    name: StrictStr = Field(description="name uniquely identifies this resource claim inside the group. This field is required. It must be a DNS_LABEL.")
+    resource_claim_name: Optional[StrictStr] = Field(default=None, description="resourceClaimName is the name of a ResourceClaim object in the same namespace. This field is optional. If it is not specified, no resource claim is used. If set, it must be a DNS subdomain.", alias="resourceClaimName")
+    resource_claim_template_name: Optional[StrictStr] = Field(default=None, description="resourceClaimTemplateName is the name of a ResourceClaimTemplate object in the same namespace. This field is optional. If it is not specified, no resource claim template is used. If set, it must be a DNS subdomain.", alias="resourceClaimTemplateName")
+    __properties: ClassVar[List[str]] = ["name", "resourceClaimName", "resourceClaimTemplateName"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -48,7 +49,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupGangSchedulingPolicy(Ba
 
     @classmethod
     def from_json(cls, json_str: str) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupGangSchedulingPolicy from a JSON string"""
+        """Create an instance of IoK8sApiSchedulingV1WorkloadPodGroupResourceClaim from a JSON string"""
         return cls.from_dict(json.loads(json_str))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -73,7 +74,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupGangSchedulingPolicy(Ba
 
     @classmethod
     def from_dict(cls, obj: Optional[Dict[str, Any]]) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupGangSchedulingPolicy from a dict"""
+        """Create an instance of IoK8sApiSchedulingV1WorkloadPodGroupResourceClaim from a dict"""
         if obj is None:
             return None
 
@@ -81,7 +82,9 @@ class IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupGangSchedulingPolicy(Ba
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "minGroupCount": obj.get("minGroupCount")
+            "name": obj.get("name"),
+            "resourceClaimName": obj.get("resourceClaimName"),
+            "resourceClaimTemplateName": obj.get("resourceClaimTemplateName")
         })
         return _obj
 

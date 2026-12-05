@@ -18,7 +18,7 @@ import re  # noqa: F401
 import json
 
 from pydantic import BaseModel, ConfigDict, Field
-from typing import Any, ClassVar, Dict, List, Optional
+from typing import Any, ClassVar, Dict, List
 from jobset.models.io_k8s_api_core_v1_persistent_volume_claim_template import IoK8sApiCoreV1PersistentVolumeClaimTemplate
 from typing import Optional, Set
 from typing_extensions import Self
@@ -27,7 +27,7 @@ class IoK8sApiCoreV1EphemeralVolumeSource(BaseModel):
     """
     Represents an ephemeral volume that is handled by a normal storage driver.
     """ # noqa: E501
-    volume_claim_template: Optional[IoK8sApiCoreV1PersistentVolumeClaimTemplate] = Field(default=None, alias="volumeClaimTemplate")
+    volume_claim_template: IoK8sApiCoreV1PersistentVolumeClaimTemplate = Field(alias="volumeClaimTemplate")
     __properties: ClassVar[List[str]] = ["volumeClaimTemplate"]
 
     model_config = ConfigDict(

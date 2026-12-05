@@ -29,10 +29,10 @@ class IoK8sApiCoreV1DownwardAPIVolumeFile(BaseModel):
     DownwardAPIVolumeFile represents information to create the file containing the pod field
     """ # noqa: E501
     field_ref: Optional[IoK8sApiCoreV1ObjectFieldSelector] = Field(default=None, alias="fieldRef")
-    mode: Optional[StrictInt] = Field(default=None, description="Optional: mode bits used to set permissions on this file, must be an octal value between 0000 and 0777 or a decimal value between 0 and 511. YAML accepts both octal and decimal values, JSON requires decimal values for mode bits. If not specified, the volume defaultMode will be used. This might be in conflict with other options that affect the file mode, like fsGroup, and the result can be other mode bits set.")
-    path: StrictStr = Field(description="Required: Path is  the relative path name of the file to be created. Must not be absolute or contain the '..' path. Must be utf-8 encoded. The first item of the relative path must not start with '..'")
+    mode: Optional[StrictInt] = Field(default=None, description="mode is optional: mode bits used to set permissions on this file, must be an octal value between 0000 and 0777 or a decimal value between 0 and 511. YAML accepts both octal and decimal values, JSON requires decimal values for mode bits. If not specified, the volume defaultMode will be used. This might be in conflict with other options that affect the file mode, like fsGroup, and the result can be other mode bits set.")
+    path: StrictStr = Field(description="path is  the relative path name of the file to be created. Must not be absolute or contain the '..' path. Must be utf-8 encoded. The first item of the relative path must not start with '..'")
     resource_field_ref: Optional[IoK8sApiCoreV1ResourceFieldSelector] = Field(default=None, alias="resourceFieldRef")
-    user: Optional[StrictInt] = Field(default=None, description="user is Optional: The owner UID of the created file. If specified, the item-level user field takes precedence over defaultUser. (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.")
+    user: Optional[StrictInt] = Field(default=None, description="user is Optional: The owner UID of the created file. If specified, the item-level user field takes precedence over defaultUser. (Beta) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.")
     __properties: ClassVar[List[str]] = ["fieldRef", "mode", "path", "resourceFieldRef", "user"]
 
     model_config = ConfigDict(
