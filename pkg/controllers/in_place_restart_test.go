@@ -338,7 +338,7 @@ func TestExceededMaxRestarts(t *testing.T) {
 				}).Obj(),
 			inPlaceRestartAttempts: []int32{2, 2},
 			// Both attempts come from RestartJobAndIgnoreMaxRestarts recreations.
-			// 2 - (0 - 0) - (2 - 0) = 0 > 1 is false !
+			// 0 + 0 + max(0, 2 - 0 - 2) = 0 > 1 is false !
 			want: false,
 		},
 		{
@@ -358,7 +358,28 @@ func TestExceededMaxRestarts(t *testing.T) {
 				}).Obj(),
 			inPlaceRestartAttempts: []int32{4, 4},
 			// 2 uncounted and 1 counted Job recreation plus 1 in-place restart.
-			// 4 - (0 - 0) - (3 - 1) = 2 > 1 is true !
+			// 0 + 1 + max(0, 4 - 0 - 3) = 2 > 1 is true !
+			want: true,
+		},
+		{
+			name: "max restarts exceeded with counted single job restarts sharing one attempt",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts: 1,
+				}).
+				SetStatus(jobset.JobSetStatus{
+					ReplicatedJobsStatus: []jobset.ReplicatedJobStatus{
+						{
+							Name:                       "rj",
+							JobRestarts:                []int32{1, 1},
+							JobRestartsCountTowardsMax: []int32{1, 1},
+						},
+					},
+				}).Obj(),
+			inPlaceRestartAttempts: []int32{1, 1},
+			// 2 counted Job recreations triggered before either replacement synced advance the attempt once.
+			// The in-place part is clamped so it cannot offset them.
+			// 0 + 2 + max(0, 1 - 0 - 2) = 2 > 1 is true !
 			want: true,
 		},
 	}
