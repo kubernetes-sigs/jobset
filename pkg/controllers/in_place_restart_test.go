@@ -321,6 +321,46 @@ func TestExceededMaxRestarts(t *testing.T) {
 			// 2 - (2 - 1) = 1 > 1 is false !
 			want: false,
 		},
+		{
+			name: "max restarts not exceeded with uncounted single job restarts",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts: 1,
+				}).
+				SetStatus(jobset.JobSetStatus{
+					ReplicatedJobsStatus: []jobset.ReplicatedJobStatus{
+						{
+							Name:                       "rj",
+							JobRestarts:                []int32{2, 0},
+							JobRestartsCountTowardsMax: []int32{0, 0},
+						},
+					},
+				}).Obj(),
+			inPlaceRestartAttempts: []int32{2, 2},
+			// Both attempts come from RestartJobAndIgnoreMaxRestarts recreations.
+			// 2 - (0 - 0) - (2 - 0) = 0 > 1 is false !
+			want: false,
+		},
+		{
+			name: "max restarts exceeded with uncounted and counted single job restarts",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts: 1,
+				}).
+				SetStatus(jobset.JobSetStatus{
+					ReplicatedJobsStatus: []jobset.ReplicatedJobStatus{
+						{
+							Name:                       "rj",
+							JobRestarts:                []int32{2, 1},
+							JobRestartsCountTowardsMax: []int32{0, 1},
+						},
+					},
+				}).Obj(),
+			inPlaceRestartAttempts: []int32{4, 4},
+			// 2 uncounted and 1 counted Job recreation plus 1 in-place restart.
+			// 4 - (0 - 0) - (3 - 1) = 2 > 1 is true !
+			want: true,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
