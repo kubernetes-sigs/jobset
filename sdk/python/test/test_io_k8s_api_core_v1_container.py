@@ -222,6 +222,11 @@ class TestIoK8sApiCoreV1Container(unittest.TestCase):
                         user = '', ), 
                     seccomp_profile = jobset.models.io/k8s/api/core/v1/seccomp_profile.io.k8s.api.core.v1.SeccompProfile(
                         localhost_profile = '', 
+                        oci = jobset.models.io/k8s/api/core/v1/security_profile_oci.io.k8s.api.core.v1.SecurityProfileOCI(
+                            base_profile = jobset.models.io/k8s/api/core/v1/security_profile_oci_base.io.k8s.api.core.v1.SecurityProfileOCIBase(
+                                localhost_profile = '', 
+                                type = '', ), 
+                            ref = '', ), 
                         type = '', ), 
                     windows_options = jobset.models.io/k8s/api/core/v1/windows_security_context_options.io.k8s.api.core.v1.WindowsSecurityContextOptions(
                         gmsa_credential_spec = '', 

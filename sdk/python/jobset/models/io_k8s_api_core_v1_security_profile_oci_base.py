@@ -17,19 +17,18 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
-from typing_extensions import Annotated
-from jobset.models.io_k8s_api_scheduling_v1alpha3_topology_constraint import IoK8sApiSchedulingV1alpha3TopologyConstraint
 from typing import Optional, Set
 from typing_extensions import Self
 
-class IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupSchedulingConstraints(BaseModel):
+class IoK8sApiCoreV1SecurityProfileOCIBase(BaseModel):
     """
-    IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupSchedulingConstraints
+    SecurityProfileOCIBase specifies the base profile of an OCI security profile.
     """ # noqa: E501
-    topology: Optional[Annotated[List[IoK8sApiSchedulingV1alpha3TopologyConstraint], Field(max_length=1)]] = None
-    __properties: ClassVar[List[str]] = ["topology"]
+    localhost_profile: Optional[StrictStr] = Field(default=None, description="localhostProfile indicates a base profile defined in a file on the node should be used. The profile must be preconfigured on the node to work. Must be a non-empty descending path, relative to the kubelet's configured seccomp profile location, of at most 4096 characters. Must be set if type is \"Localhost\". Must NOT be set for any other type.", alias="localhostProfile")
+    type: StrictStr = Field(description="type indicates which kind of base profile will be applied. Valid options are:  Localhost - a profile defined in a file on the node should be used. RuntimeDefault - the container runtime default profile should be used.")
+    __properties: ClassVar[List[str]] = ["localhostProfile", "type"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -49,7 +48,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupSchedulingConstraints(B
 
     @classmethod
     def from_json(cls, json_str: str) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupSchedulingConstraints from a JSON string"""
+        """Create an instance of IoK8sApiCoreV1SecurityProfileOCIBase from a JSON string"""
         return cls.from_dict(json.loads(json_str))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -70,18 +69,11 @@ class IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupSchedulingConstraints(B
             exclude=excluded_fields,
             exclude_none=True,
         )
-        # override the default output from pydantic by calling `to_dict()` of each item in topology (list)
-        _items = []
-        if self.topology:
-            for _item_topology in self.topology:
-                if _item_topology:
-                    _items.append(_item_topology.to_dict())
-            _dict['topology'] = _items
         return _dict
 
     @classmethod
     def from_dict(cls, obj: Optional[Dict[str, Any]]) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupSchedulingConstraints from a dict"""
+        """Create an instance of IoK8sApiCoreV1SecurityProfileOCIBase from a dict"""
         if obj is None:
             return None
 
@@ -89,7 +81,8 @@ class IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupSchedulingConstraints(B
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "topology": [IoK8sApiSchedulingV1alpha3TopologyConstraint.from_dict(_item) for _item in obj["topology"]] if obj.get("topology") is not None else None
+            "localhostProfile": obj.get("localhostProfile"),
+            "type": obj.get("type")
         })
         return _obj
 

@@ -634,7 +634,7 @@ func TestPodGroupTemplatesThroughBuildWorkload(t *testing.T) {
 							{
 								TargetReplicatedJobs: []string{"workers"},
 								SchedulingConstraints: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-									Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "topology.kubernetes.io/rack"}},
+									Topology: []schedulingv1alpha3.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/rack"}},
 								},
 								DisruptionMode: &schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode{All: &schedulingv1alpha3.WorkloadCompositePodGroupAllDisruptionMode{}},
 							},
@@ -655,7 +655,7 @@ func TestPodGroupTemplatesThroughBuildWorkload(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					Scheduling: &jobset.JobSetScheduling{
 						SchedulingConstraints: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-							Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
+							Topology: []schedulingv1alpha3.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
 						},
 						DisruptionMode: &schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode{All: &schedulingv1alpha3.WorkloadCompositePodGroupAllDisruptionMode{}},
 					},
@@ -674,13 +674,13 @@ func TestPodGroupTemplatesThroughBuildWorkload(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					Scheduling: &jobset.JobSetScheduling{
 						SchedulingConstraints: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-							Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
+							Topology: []schedulingv1alpha3.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
 						},
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 							{
 								TargetReplicatedJobs: []string{"workers"},
 								SchedulingConstraints: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-									Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "topology.kubernetes.io/rack"}},
+									Topology: []schedulingv1alpha3.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/rack"}},
 								},
 							},
 						},
@@ -1592,7 +1592,7 @@ func TestBuildTopLevelGangThroughBuildWorkload(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					Scheduling: &jobset.JobSetScheduling{
 						SchedulingConstraints: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-							Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
+							Topology: []schedulingv1alpha3.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
 						},
 						DisruptionMode: &schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode{All: &schedulingv1alpha3.WorkloadCompositePodGroupAllDisruptionMode{}},
 					},

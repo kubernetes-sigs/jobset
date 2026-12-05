@@ -144,7 +144,6 @@ class TestJobsetV1alpha2VolumeClaimPolicy(unittest.TestCase):
                                         status = '', )
                                     ], ), 
                             modify_volume_status = jobset.models.io/k8s/api/core/v1/modify_volume_status.io.k8s.api.core.v1.ModifyVolumeStatus(
-                                status = '', 
                                 target_volume_attributes_class_name = '', ), 
                             phase = '', ), )
                     ]

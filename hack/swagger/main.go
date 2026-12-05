@@ -63,7 +63,8 @@ func main() {
 	k8sOpenAPISpec := fmt.Sprintf("https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/%s/api/openapi-spec/swagger.json", k8sVersion)
 	refCallback := func(name string) spec.Ref {
 		// Kubernetes' published swagger.json does not contain the composite
-		// scheduling types, even though they are part of k8s.io/api. Keep those
+		// scheduling types, even though they are part of k8s.io/api (since 1.38
+		// the v1alpha3 building blocks JobSet embeds are aliases of scheduling/v1). Keep those
 		// definitions local so SDK generation can resolve them.
 		switch name {
 		case compositeSchedulingPolicy, compositeSchedulingConstraints, compositeDisruptionMode:
@@ -105,14 +106,14 @@ func main() {
 }
 
 const (
-	compositeSchedulingPolicy      = "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingPolicy"
-	compositeBasicSchedulingPolicy = "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy"
-	compositeGangSchedulingPolicy  = "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy"
-	compositeSchedulingConstraints = "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingConstraints"
-	compositeDisruptionMode        = "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupDisruptionMode"
-	compositeSingleDisruptionMode  = "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSingleDisruptionMode"
-	compositeAllDisruptionMode     = "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupAllDisruptionMode"
-	topologyConstraint             = "k8s.io/api/scheduling/v1alpha3.TopologyConstraint"
+	compositeSchedulingPolicy      = "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingPolicy"
+	compositeBasicSchedulingPolicy = "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupBasicSchedulingPolicy"
+	compositeGangSchedulingPolicy  = "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupGangSchedulingPolicy"
+	compositeSchedulingConstraints = "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingConstraints"
+	compositeDisruptionMode        = "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupDisruptionMode"
+	compositeSingleDisruptionMode  = "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSingleDisruptionMode"
+	compositeAllDisruptionMode     = "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupAllDisruptionMode"
+	topologyConstraint             = "k8s.io/api/scheduling/v1.WorkloadTopologyConstraint"
 )
 
 func addCompositeSchedulingDefinitions(defs spec.Definitions, k8sOpenAPISpec string) {

@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
+	"sigs.k8s.io/jobset/pkg/features"
 )
 
 func schedulingTestJobSet() *jobset.JobSet {
@@ -348,4 +349,63 @@ func TestReconcileSchedulingObjectsWaitsForTerminatingObjects(t *testing.T) {
 			assert.False(t, ready, "scheduling objects must not be ready while terminating")
 		})
 	}
+}
+
+// TestReconcileSchedulingObjectsCompositePodGroupAPINotServed covers KEP-969's
+// "reconcile error, not admission rejection" rule for a gang-of-gangs JobSet on
+// a cluster that does not serve the CompositePodGroup API.
+func TestReconcileSchedulingObjectsCompositePodGroupAPINotServed(t *testing.T) {
+	features.SetFeatureGateDuringTest(t, features.JobSetWorkloadAwareSchedulingAPI, true)
+	features.SetFeatureGateDuringTest(t, features.JobSetGangOfGangs, true)
+
+	cases := map[string]struct {
+		apiMissing bool
+		wantErr    error
+	}{
+		"API not served: fails without creating a Workload": {apiMissing: true, wantErr: errCompositePodGroupAPINotServed},
+		"API served: creates the Workload":                  {apiMissing: false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			js := schedulingTestJobSet()
+			scheme := schedulingTestScheme()
+			fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+			r := &JobSetReconciler{Client: fakeClient, Scheme: scheme, compositePodGroupAPIMissing: tc.apiMissing}
+
+			err := r.reconcileSchedulingObjects(context.Background(), js)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+
+			var workloads schedulingv1beta1.WorkloadList
+			require.NoError(t, fakeClient.List(context.Background(), &workloads))
+			assert.Equal(t, tc.wantErr == nil, len(workloads.Items) == 1, "Workload created = %d", len(workloads.Items))
+		})
+	}
+}
+
+// TestDeleteSchedulingObjectsCompositePodGroupAPINotServed checks that a
+// suspended or finished gang-of-gangs JobSet does not fail every reconcile by
+// listing CompositePodGroups on a cluster that does not serve the API.
+func TestDeleteSchedulingObjectsCompositePodGroupAPINotServed(t *testing.T) {
+	features.SetFeatureGateDuringTest(t, features.JobSetWorkloadAwareSchedulingAPI, true)
+	features.SetFeatureGateDuringTest(t, features.JobSetGangOfGangs, true)
+
+	js := schedulingTestJobSet()
+	// A scheme without CompositePodGroup makes any CompositePodGroup List fail,
+	// like a cluster that does not serve the API.
+	scheme := runtime.NewScheme()
+	utilruntime.Must(jobset.AddToScheme(scheme))
+	scheme.AddKnownTypes(schedulingv1beta1.SchemeGroupVersion,
+		&schedulingv1beta1.Workload{}, &schedulingv1beta1.WorkloadList{},
+		&schedulingv1beta1.PodGroup{}, &schedulingv1beta1.PodGroupList{})
+	metav1.AddToGroupVersion(scheme, schedulingv1beta1.SchemeGroupVersion)
+
+	r := &JobSetReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).Build(), Scheme: scheme, compositePodGroupAPIMissing: true}
+	require.NoError(t, r.deleteSchedulingObjects(context.Background(), js))
+
+	r.compositePodGroupAPIMissing = false
+	require.Error(t, r.deleteSchedulingObjects(context.Background(), js), "without the guard the CompositePodGroup List must fail on this scheme")
 }

@@ -27,7 +27,7 @@ class IoK8sApiCoreV1DownwardAPIProjection(BaseModel):
     """
     Represents downward API info for projecting into a projected volume. Note that this is identical to a downwardAPI volume source without the default mode.
     """ # noqa: E501
-    items: Optional[List[IoK8sApiCoreV1DownwardAPIVolumeFile]] = Field(default=None, description="Items is a list of DownwardAPIVolume file")
+    items: Optional[List[IoK8sApiCoreV1DownwardAPIVolumeFile]] = Field(default=None, description="items is a list of DownwardAPIVolume file")
     __properties: ClassVar[List[str]] = ["items"]
 
     model_config = ConfigDict(

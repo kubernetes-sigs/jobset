@@ -26,11 +26,11 @@ class IoK8sApiCoreV1ContainerPort(BaseModel):
     """
     ContainerPort represents a network port in a single container.
     """ # noqa: E501
-    container_port: StrictInt = Field(description="Number of port to expose on the pod's IP address. This must be a valid port number, 0 < x < 65536.", alias="containerPort")
-    host_ip: Optional[StrictStr] = Field(default=None, description="What host IP to bind the external port to.", alias="hostIP")
-    host_port: Optional[StrictInt] = Field(default=None, description="Number of port to expose on the host. If specified, this must be a valid port number, 0 < x < 65536. If HostNetwork is specified, this must match ContainerPort. Most containers do not need this.", alias="hostPort")
-    name: Optional[StrictStr] = Field(default=None, description="If specified, this must be an IANA_SVC_NAME and unique within the pod. Each named port in a pod must have a unique name. Name for the port that can be referred to by services.")
-    protocol: Optional[StrictStr] = Field(default=None, description="Protocol for port. Must be UDP, TCP, or SCTP. Defaults to \"TCP\".")
+    container_port: StrictInt = Field(description="containerPort is the number of port to expose on the pod's IP address. This must be a valid port number, 0 < x < 65536.", alias="containerPort")
+    host_ip: Optional[StrictStr] = Field(default=None, description="hostIP is the host IP to bind the external port to.", alias="hostIP")
+    host_port: Optional[StrictInt] = Field(default=None, description="hostPort is the number of port to expose on the host. If specified, this must be a valid port number, 0 < x < 65536. If HostNetwork is specified, this must match ContainerPort. Most containers do not need this.", alias="hostPort")
+    name: Optional[StrictStr] = Field(default=None, description="name is the name of the port. If specified, this must be an IANA_SVC_NAME and unique within the pod. Each named port in a pod must have a unique name. Name for the port that can be referred to by services.")
+    protocol: Optional[StrictStr] = Field(default=None, description="protocol is the protocol for port. Must be UDP, TCP, or SCTP. Defaults to \"TCP\".")
     __properties: ClassVar[List[str]] = ["containerPort", "hostIP", "hostPort", "name", "protocol"]
 
     model_config = ConfigDict(

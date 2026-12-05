@@ -27,8 +27,8 @@ class IoK8sApiCoreV1NodeSelectorTerm(BaseModel):
     """
     A null or empty node selector term matches no objects. The requirements of them are ANDed. The TopologySelectorTerm type implements a subset of the NodeSelectorTerm.
     """ # noqa: E501
-    match_expressions: Optional[List[IoK8sApiCoreV1NodeSelectorRequirement]] = Field(default=None, description="A list of node selector requirements by node's labels.", alias="matchExpressions")
-    match_fields: Optional[List[IoK8sApiCoreV1NodeSelectorRequirement]] = Field(default=None, description="A list of node selector requirements by node's fields.", alias="matchFields")
+    match_expressions: Optional[List[IoK8sApiCoreV1NodeSelectorRequirement]] = Field(default=None, description="matchExpressions is a list of node selector requirements by node's labels.", alias="matchExpressions")
+    match_fields: Optional[List[IoK8sApiCoreV1NodeSelectorRequirement]] = Field(default=None, description="matchFields is a list of node selector requirements by node's fields.", alias="matchFields")
     __properties: ClassVar[List[str]] = ["matchExpressions", "matchFields"]
 
     model_config = ConfigDict(

@@ -28,7 +28,7 @@ class IoK8sApiCoreV1VolumeHealthStatus(BaseModel):
     """
     VolumeHealthStatus contains health information for a volume reported by the CSI controller plugin.
     """ # noqa: E501
-    health_conditions: Optional[List[IoK8sApiCoreV1VolumeHealthCondition]] = Field(default=None, description="conditions is the set of adverse conditions reported by the CSI controller plugin. An empty list means no adverse condition. At most 16 conditions may be reported.", alias="healthConditions")
+    health_conditions: Optional[List[IoK8sApiCoreV1VolumeHealthCondition]] = Field(default=None, description="healthConditions is the set of adverse conditions reported by the CSI controller plugin. An empty list means no adverse condition. At most 16 conditions may be reported.", alias="healthConditions")
     last_transition_time: Optional[datetime] = Field(default=None, description="Time is a wrapper around time.Time which supports correct marshaling to YAML and JSON.  Wrappers are provided for many of the factory methods that the time package offers.", alias="lastTransitionTime")
     __properties: ClassVar[List[str]] = ["healthConditions", "lastTransitionTime"]
 
