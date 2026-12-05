@@ -390,7 +390,11 @@ func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, oldJs, newJs *jobset
 						}
 						// Scaling up completions adds digits to the pod index in the generated
 						// pod names and hostnames, so re-check the length limit create enforces.
-						if completionsChanged {
+						// Scale-down is left alone: it never lengthens names, and a JobSet admitted
+						// before this check with overlong names must still be able to shrink.
+						completionsIncreased := newRJob.Template.Spec.Completions != nil &&
+							(oldRJob.Template.Spec.Completions == nil || *newRJob.Template.Spec.Completions > *oldRJob.Template.Spec.Completions)
+						if completionsIncreased {
 							errs = append(errs, validatePodNames(newJs.Name, newRJob, field.NewPath("spec", "replicatedJobs").Index(index))...)
 						}
 						// Scaling the coordinator's ReplicatedJob must keep the pod that spec.coordinator points at, as the create path requires.

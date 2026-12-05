@@ -4292,6 +4292,12 @@ func TestValidateUpdate(t *testing.T) {
 			},
 		}
 	}
+	// elasticLongNameJobSetNoCompletions is elasticLongNameJobSet(100) with completions unset.
+	elasticLongNameJobSetNoCompletions := func() *jobset.JobSet {
+		js := elasticLongNameJobSet(100)
+		js.Spec.ReplicatedJobs[0].Template.Spec.Completions = nil
+		return js
+	}
 	testCases := []struct {
 		name                        string
 		oldJs                       *jobset.JobSet
@@ -4920,6 +4926,21 @@ func TestValidateUpdate(t *testing.T) {
 			name:                "valid scaling down of completions for a JobSet with long generated pod names",
 			oldJs:               elasticLongNameJobSet(10),
 			js:                  elasticLongNameJobSet(8),
+			enableElasticJobSet: true,
+		},
+		{
+			name:                "valid scaling down of completions for a JobSet whose generated pod names are already too long",
+			oldJs:               elasticLongNameJobSet(100),
+			js:                  elasticLongNameJobSet(50),
+			enableElasticJobSet: true,
+		},
+		{
+			name:  "invalid setting of completions makes generated pod names too long",
+			oldJs: elasticLongNameJobSetNoCompletions(),
+			js:    elasticLongNameJobSet(100),
+			want: field.ErrorList{
+				field.Invalid(field.NewPath("spec", "replicatedJobs").Index(0).Child("name"), strings.Repeat("a", 24)+"-test-jobset-replicated-job-0-0", podNameTooLongErrorMsg),
+			}.ToAggregate(),
 			enableElasticJobSet: true,
 		},
 		{
