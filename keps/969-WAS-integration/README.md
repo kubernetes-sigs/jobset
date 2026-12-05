@@ -411,9 +411,13 @@ to use resourceClaims.
 
 ### Gang of Gangs Support
 
-> This lands in Alpha 2 (1.38) behind the `JobSetGangOfGangs` gate, which also needs
-> `JobSetWorkloadAwareSchedulingAPI`. With the gate off, the top-level and per-ReplicatedJob
-> models stay mutually exclusive, same as Alpha.
+> This lands in Alpha 2 (1.38) behind the `JobSetGangOfGangs` gate. It extends
+> `JobSetWorkloadAwareSchedulingAPI` rather than replacing it, so the two gates are meant to be
+> enabled together: enabling `JobSetGangOfGangs` alone is rejected at startup. Both use the same
+> `spec.scheduling` fields. With `JobSetGangOfGangs` on, the controller builds the
+> CompositePodGroup tree, the Alpha rules that keep the top-level and per-ReplicatedJob models
+> apart are dropped, and the root policy defaults as described below. With it off, the two models
+> stay mutually exclusive, same as Alpha.
 
 At a high level, the API looks like:
 
