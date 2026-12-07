@@ -60,13 +60,12 @@ func spokeJobSet(mutate func(*JobSet)) *JobSet {
 
 // inOrderChain sets the dependsOn chain that an InOrder startupPolicy maps to.
 func inOrderChain(js *JobSet) {
-	js.Annotations[StartupPolicyAnnotationKey] = string(v1alpha2.InOrder)
 	js.Spec.ReplicatedJobs[1].DependsOn = []DependsOn{{Name: "a", Status: DependencyReady}}
 	js.Spec.ReplicatedJobs[2].DependsOn = []DependsOn{{Name: "b", Status: DependencyReady}}
 }
 
 // hubReadyChain sets the same Ready chain as inOrderChain, as an explicit
-// dependsOn of an AnyOrder v1alpha2 JobSet.
+// dependsOn of an AnyOrder v1alpha2 JobSet. This is how a v1 write stores it.
 func hubReadyChain(js *v1alpha2.JobSet) {
 	js.Spec.ReplicatedJobs[1].DependsOn = []v1alpha2.DependsOn{{Name: "a", Status: v1alpha2.DependencyReady}}
 	js.Spec.ReplicatedJobs[2].DependsOn = []v1alpha2.DependsOn{{Name: "b", Status: v1alpha2.DependencyReady}}
@@ -88,25 +87,18 @@ func TestConvertV1alpha2ToV1(t *testing.T) {
 			}),
 			want: spokeJobSet(inOrderChain),
 		},
-		"InOrder startupPolicy without annotations": {
+		"InOrder startupPolicy with a single replicatedJob has no chain": {
 			in: hubJobSet(func(js *v1alpha2.JobSet) {
-				js.Annotations = nil
 				js.Spec.ReplicatedJobs = js.Spec.ReplicatedJobs[:1]
 				js.Spec.StartupPolicy.StartupPolicyOrder = v1alpha2.InOrder
 			}),
 			want: spokeJobSet(func(js *JobSet) {
-				js.Annotations = map[string]string{StartupPolicyAnnotationKey: string(v1alpha2.InOrder)}
 				js.Spec.ReplicatedJobs = js.Spec.ReplicatedJobs[:1]
 			}),
 		},
-		"AnyOrder startupPolicy drops a stray annotation": {
-			in: hubJobSet(func(js *v1alpha2.JobSet) {
-				js.Annotations[StartupPolicyAnnotationKey] = string(v1alpha2.InOrder)
-				js.Spec.ReplicatedJobs[1].DependsOn = []v1alpha2.DependsOn{{Name: "a", Status: v1alpha2.DependencyReady}}
-			}),
-			want: spokeJobSet(func(js *JobSet) {
-				js.Spec.ReplicatedJobs[1].DependsOn = []DependsOn{{Name: "a", Status: DependencyReady}}
-			}),
+		"AnyOrder startupPolicy keeps an explicit dependsOn": {
+			in:   hubJobSet(hubReadyChain),
+			want: spokeJobSet(inOrderChain),
 		},
 		"InOrder startupPolicy together with dependsOn is rejected": {
 			in: hubJobSet(func(js *v1alpha2.JobSet) {
@@ -189,11 +181,11 @@ func TestConvertV1ToV1alpha2(t *testing.T) {
 		in   *JobSet
 		want *v1alpha2.JobSet
 	}{
-		"no annotation gets the AnyOrder startupPolicy": {
+		"no dependsOn gets the AnyOrder startupPolicy": {
 			in:   spokeJobSet(nil),
 			want: hubJobSet(nil),
 		},
-		"dependsOn without the annotation is kept": {
+		"dependsOn is kept": {
 			in: spokeJobSet(func(js *JobSet) {
 				js.Spec.ReplicatedJobs[1].DependsOn = []DependsOn{{Name: "a", Status: DependencyReady}}
 			}),
@@ -201,66 +193,9 @@ func TestConvertV1ToV1alpha2(t *testing.T) {
 				js.Spec.ReplicatedJobs[1].DependsOn = []v1alpha2.DependsOn{{Name: "a", Status: v1alpha2.DependencyReady}}
 			}),
 		},
-		"InOrder dependsOn chain becomes the InOrder startupPolicy": {
-			in: spokeJobSet(inOrderChain),
-			want: hubJobSet(func(js *v1alpha2.JobSet) {
-				js.Spec.StartupPolicy.StartupPolicyOrder = v1alpha2.InOrder
-			}),
-		},
-		"annotation is removed entirely when it was the only one": {
-			in: spokeJobSet(func(js *JobSet) {
-				js.Annotations = map[string]string{StartupPolicyAnnotationKey: string(v1alpha2.InOrder)}
-				js.Spec.ReplicatedJobs = js.Spec.ReplicatedJobs[:1]
-			}),
-			want: hubJobSet(func(js *v1alpha2.JobSet) {
-				js.Annotations = nil
-				js.Spec.ReplicatedJobs = js.Spec.ReplicatedJobs[:1]
-				js.Spec.StartupPolicy.StartupPolicyOrder = v1alpha2.InOrder
-			}),
-		},
-		"annotation with a changed dependsOn chain is not InOrder and is not stored": {
-			in: spokeJobSet(func(js *JobSet) {
-				inOrderChain(js)
-				js.Spec.ReplicatedJobs[2].DependsOn[0].Status = DependencyComplete
-			}),
-			want: hubJobSet(func(js *v1alpha2.JobSet) {
-				js.Spec.ReplicatedJobs[1].DependsOn = []v1alpha2.DependsOn{{Name: "a", Status: v1alpha2.DependencyReady}}
-				js.Spec.ReplicatedJobs[2].DependsOn = []v1alpha2.DependsOn{{Name: "b", Status: v1alpha2.DependencyComplete}}
-			}),
-		},
-		"annotation set to AnyOrder is not InOrder and is not stored": {
-			in: spokeJobSet(func(js *JobSet) {
-				inOrderChain(js)
-				js.Annotations[StartupPolicyAnnotationKey] = string(v1alpha2.AnyOrder)
-			}),
+		"Ready chain is kept as dependsOn, not turned into InOrder": {
+			in:   spokeJobSet(inOrderChain),
 			want: hubJobSet(hubReadyChain),
-		},
-		"annotation with an unknown value is not InOrder and is not stored": {
-			in: spokeJobSet(func(js *JobSet) {
-				inOrderChain(js)
-				js.Annotations[StartupPolicyAnnotationKey] = "not-a-policy"
-			}),
-			want: hubJobSet(hubReadyChain),
-		},
-		"annotation with dependsOn on the first replicatedJob is not InOrder and is not stored": {
-			in: spokeJobSet(func(js *JobSet) {
-				inOrderChain(js)
-				js.Spec.ReplicatedJobs[0].DependsOn = []DependsOn{{Name: "c", Status: DependencyReady}}
-			}),
-			want: hubJobSet(func(js *v1alpha2.JobSet) {
-				hubReadyChain(js)
-				js.Spec.ReplicatedJobs[0].DependsOn = []v1alpha2.DependsOn{{Name: "c", Status: v1alpha2.DependencyReady}}
-			}),
-		},
-		"annotation with an extra dependency is not InOrder and is not stored": {
-			in: spokeJobSet(func(js *JobSet) {
-				inOrderChain(js)
-				js.Spec.ReplicatedJobs[2].DependsOn = append(js.Spec.ReplicatedJobs[2].DependsOn, DependsOn{Name: "a", Status: DependencyReady})
-			}),
-			want: hubJobSet(func(js *v1alpha2.JobSet) {
-				hubReadyChain(js)
-				js.Spec.ReplicatedJobs[2].DependsOn = append(js.Spec.ReplicatedJobs[2].DependsOn, v1alpha2.DependsOn{Name: "a", Status: v1alpha2.DependencyReady})
-			}),
 		},
 		"restartPolicy becomes restartStrategy": {
 			in: spokeJobSet(func(js *JobSet) {
@@ -333,8 +268,8 @@ func newFiller(seed int64) *randfill.Filler {
 }
 
 // TestRoundTripV1alpha2 converts random v1alpha2 JobSets to v1 and back.
-// The only expected difference is that a missing startupPolicy comes back as
-// the default AnyOrder.
+// A missing startupPolicy comes back as the default AnyOrder, and an InOrder
+// startupPolicy comes back as AnyOrder with the equivalent Ready chain.
 func TestRoundTripV1alpha2(t *testing.T) {
 	f := newFiller(1)
 	for i := range fuzzIterations {
@@ -347,9 +282,12 @@ func TestRoundTripV1alpha2(t *testing.T) {
 			}
 		}
 		want := in.DeepCopy()
-		if want.Spec.StartupPolicy == nil {
-			want.Spec.StartupPolicy = &v1alpha2.StartupPolicy{StartupPolicyOrder: v1alpha2.AnyOrder}
+		if want.Spec.StartupPolicy != nil && want.Spec.StartupPolicy.StartupPolicyOrder == v1alpha2.InOrder {
+			for j := 1; j < len(want.Spec.ReplicatedJobs); j++ {
+				want.Spec.ReplicatedJobs[j].DependsOn = []v1alpha2.DependsOn{{Name: want.Spec.ReplicatedJobs[j-1].Name, Status: v1alpha2.DependencyReady}}
+			}
 		}
+		want.Spec.StartupPolicy = &v1alpha2.StartupPolicy{StartupPolicyOrder: v1alpha2.AnyOrder}
 
 		spoke := &JobSet{}
 		require.NoError(t, Convert_v1alpha2_JobSet_To_v1_JobSet(in, spoke, nil), "iteration %d", i)
@@ -362,47 +300,6 @@ func TestRoundTripV1alpha2(t *testing.T) {
 	}
 }
 
-// TestRoundTripV1alpha2AnyOrderWithAnnotation checks that a stored AnyOrder
-// JobSet carrying the annotation and an explicit Ready chain stays AnyOrder
-// through v1, so a metadata-only update through v1 is not rejected as an
-// immutable startupPolicy change.
-func TestRoundTripV1alpha2AnyOrderWithAnnotation(t *testing.T) {
-	in := hubJobSet(func(js *v1alpha2.JobSet) {
-		js.Annotations[StartupPolicyAnnotationKey] = string(v1alpha2.InOrder)
-		js.Spec.ReplicatedJobs = js.Spec.ReplicatedJobs[:2]
-		js.Spec.ReplicatedJobs[1].DependsOn = []v1alpha2.DependsOn{{Name: "a", Status: v1alpha2.DependencyReady}}
-	})
-	want := in.DeepCopy()
-	delete(want.Annotations, StartupPolicyAnnotationKey)
-
-	spoke := &JobSet{}
-	require.NoError(t, Convert_v1alpha2_JobSet_To_v1_JobSet(in, spoke, nil))
-	got := &v1alpha2.JobSet{}
-	require.NoError(t, Convert_v1_JobSet_To_v1alpha2_JobSet(spoke, got, nil))
-
-	assert.Equal(t, want, got)
-}
-
-// TestRoundTripV1alpha2SingleReplicatedJobInOrder checks that an InOrder
-// JobSet with a single ReplicatedJob, which has no dependsOn chain in v1,
-// keeps the InOrder startupPolicy through v1.
-func TestRoundTripV1alpha2SingleReplicatedJobInOrder(t *testing.T) {
-	in := hubJobSet(func(js *v1alpha2.JobSet) {
-		js.Spec.ReplicatedJobs = js.Spec.ReplicatedJobs[:1]
-		js.Spec.StartupPolicy.StartupPolicyOrder = v1alpha2.InOrder
-	})
-	want := in.DeepCopy()
-
-	spoke := &JobSet{}
-	require.NoError(t, Convert_v1alpha2_JobSet_To_v1_JobSet(in, spoke, nil))
-	assert.Equal(t, string(v1alpha2.InOrder), spoke.Annotations[StartupPolicyAnnotationKey])
-	assert.Empty(t, spoke.Spec.ReplicatedJobs[0].DependsOn)
-
-	got := &v1alpha2.JobSet{}
-	require.NoError(t, Convert_v1_JobSet_To_v1alpha2_JobSet(spoke, got, nil))
-	assert.Equal(t, want, got)
-}
-
 // TestRoundTripV1 converts random v1 JobSets to v1alpha2 and back, and
 // expects them unchanged.
 func TestRoundTripV1(t *testing.T) {
@@ -410,12 +307,8 @@ func TestRoundTripV1(t *testing.T) {
 	for i := range fuzzIterations {
 		in := &JobSet{}
 		f.Fill(in)
-		if i%2 == 0 && len(in.Spec.ReplicatedJobs) > 0 {
-			// Half of the JobSets carry an InOrder chain, as produced from v1alpha2.
-			if in.Annotations == nil {
-				in.Annotations = map[string]string{}
-			}
-			in.Annotations[StartupPolicyAnnotationKey] = string(v1alpha2.InOrder)
+		if i%2 == 0 {
+			// Half of the JobSets carry a Ready chain, as produced from InOrder.
 			for j := range in.Spec.ReplicatedJobs {
 				in.Spec.ReplicatedJobs[j].DependsOn = nil
 				if j > 0 {

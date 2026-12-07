@@ -15,7 +15,6 @@ package v1
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -32,24 +31,16 @@ import (
 // data they point to, so the output shares memory with the input. The
 // functions below clone anything they modify to keep the input unchanged.
 
-// StartupPolicyAnnotationKey records the v1alpha2 startupPolicy of a JobSet
-// that is read as v1. v1 has no startupPolicy: an InOrder startupPolicy is
-// shown in v1 as a dependsOn chain, and this annotation lets the conversion
-// back to v1alpha2 restore the original startupPolicy.
-const StartupPolicyAnnotationKey = "jobset.sigs.k8s.io/v1alpha2-startup-policy"
-
 // Convert_v1alpha2_JobSet_To_v1_JobSet converts a v1alpha2 JobSet to v1.
-// An InOrder startupPolicy becomes a dependsOn chain, where every
-// ReplicatedJob after the first depends on the previous one being Ready.
+// v1 has no startupPolicy, so an InOrder startupPolicy is shown as a dependsOn
+// chain, where every ReplicatedJob after the first depends on the previous one
+// being Ready. The deprecated startupPolicy is not restored on the way back:
+// a v1 write stores the chain as dependsOn.
 func Convert_v1alpha2_JobSet_To_v1_JobSet(in *v1alpha2.JobSet, out *JobSet, s conversion.Scope) error {
 	if err := autoConvert_v1alpha2_JobSet_To_v1_JobSet(in, out, s); err != nil {
 		return err
 	}
 	if in.Spec.StartupPolicy == nil || in.Spec.StartupPolicy.StartupPolicyOrder != v1alpha2.InOrder {
-		// The annotation is only meaningful for an InOrder JobSet. Dropping it here
-		// keeps a v1 read (and anything copied from it) from turning a JobSet into
-		// InOrder on the way back.
-		out.Annotations = withoutStartupPolicyAnnotation(out.Annotations)
 		return nil
 	}
 
@@ -63,81 +54,22 @@ func Convert_v1alpha2_JobSet_To_v1_JobSet(in *v1alpha2.JobSet, out *JobSet, s co
 		}
 	}
 	out.Spec.ReplicatedJobs = replicatedJobs
-
-	annotations := maps.Clone(out.Annotations)
-	if annotations == nil {
-		annotations = map[string]string{}
-	}
-	annotations[StartupPolicyAnnotationKey] = string(v1alpha2.InOrder)
-	out.Annotations = annotations
 	return nil
 }
 
-// Convert_v1_JobSet_To_v1alpha2_JobSet converts a v1 JobSet to v1alpha2.
-// A dependsOn chain produced from an InOrder startupPolicy, as recorded by
-// StartupPolicyAnnotationKey, is turned back into that startupPolicy. Any other
-// JobSet gets the default AnyOrder startupPolicy.
+// Convert_v1_JobSet_To_v1alpha2_JobSet converts a v1 JobSet to v1alpha2 with
+// the default AnyOrder startupPolicy. dependsOn is kept as it is.
 func Convert_v1_JobSet_To_v1alpha2_JobSet(in *JobSet, out *v1alpha2.JobSet, s conversion.Scope) error {
 	if err := autoConvert_v1_JobSet_To_v1alpha2_JobSet(in, out, s); err != nil {
 		return err
 	}
-	// The annotation is never stored: it either becomes the InOrder startupPolicy
-	// or is dropped.
-	out.Annotations = withoutStartupPolicyAnnotation(out.Annotations)
-	if !isInOrderChain(in) {
-		out.Spec.StartupPolicy = &v1alpha2.StartupPolicy{StartupPolicyOrder: v1alpha2.AnyOrder}
-		return nil
-	}
-
-	out.Spec.StartupPolicy = &v1alpha2.StartupPolicy{StartupPolicyOrder: v1alpha2.InOrder}
-	replicatedJobs := slices.Clone(out.Spec.ReplicatedJobs)
-	for i := range replicatedJobs {
-		replicatedJobs[i].DependsOn = nil
-	}
-	out.Spec.ReplicatedJobs = replicatedJobs
+	out.Spec.StartupPolicy = &v1alpha2.StartupPolicy{StartupPolicyOrder: v1alpha2.AnyOrder}
 	return nil
 }
 
-// withoutStartupPolicyAnnotation returns annotations without
-// StartupPolicyAnnotationKey. It returns a copy when it removes the key, so the
-// input is unchanged, and nil when no annotations are left.
-func withoutStartupPolicyAnnotation(annotations map[string]string) map[string]string {
-	if _, ok := annotations[StartupPolicyAnnotationKey]; !ok {
-		return annotations
-	}
-	annotations = maps.Clone(annotations)
-	delete(annotations, StartupPolicyAnnotationKey)
-	if len(annotations) == 0 {
-		return nil
-	}
-	return annotations
-}
-
-// isInOrderChain reports whether js carries an InOrder startupPolicy from
-// v1alpha2: the annotation is set, and dependsOn is exactly the chain that
-// Convert_v1alpha2_JobSet_To_v1_JobSet produces.
-func isInOrderChain(js *JobSet) bool {
-	if js.Annotations[StartupPolicyAnnotationKey] != string(v1alpha2.InOrder) {
-		return false
-	}
-	for i, rj := range js.Spec.ReplicatedJobs {
-		if i == 0 {
-			if len(rj.DependsOn) != 0 {
-				return false
-			}
-			continue
-		}
-		want := DependsOn{Name: js.Spec.ReplicatedJobs[i-1].Name, Status: DependencyReady}
-		if len(rj.DependsOn) != 1 || rj.DependsOn[0] != want {
-			return false
-		}
-	}
-	return true
-}
-
 // Convert_v1alpha2_JobSetSpec_To_v1_JobSetSpec drops startupPolicy, which has
-// no v1 field. Convert_v1alpha2_JobSet_To_v1_JobSet maps it to dependsOn,
-// since that also needs the JobSet annotations.
+// no v1 field. Convert_v1alpha2_JobSet_To_v1_JobSet maps an InOrder
+// startupPolicy to dependsOn.
 func Convert_v1alpha2_JobSetSpec_To_v1_JobSetSpec(in *v1alpha2.JobSetSpec, out *JobSetSpec, s conversion.Scope) error {
 	return autoConvert_v1alpha2_JobSetSpec_To_v1_JobSetSpec(in, out, s)
 }

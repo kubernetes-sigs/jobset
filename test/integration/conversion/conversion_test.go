@@ -84,7 +84,11 @@ var _ = Describe("JobSet conversion webhook", func() {
 		Expect(k8sClient.Delete(ctx, ns)).To(Succeed())
 	})
 
-	It("reads a v1alpha2 InOrder JobSet as v1 and keeps it InOrder on a v1 update", func() {
+	It("reads a v1alpha2 InOrder JobSet as v1 and stores a v1 update as dependsOn", func() {
+		// startupPolicy is deprecated and v1 does not restore it: a v1 write
+		// stores the Ready chain as dependsOn with AnyOrder. The API server
+		// converts the old object through v1 as well, so the immutability rules
+		// see no spec change and the update is accepted.
 		js := newJobSet("in-order", ns.Name).
 			StartupPolicy(&jobset.StartupPolicy{StartupPolicyOrder: jobset.InOrder}).
 			FailurePolicy(&jobset.FailurePolicy{MaxRestarts: 1, RestartStrategy: jobset.BlockingRecreate}).
@@ -93,7 +97,6 @@ var _ = Describe("JobSet conversion webhook", func() {
 
 		got := &jobsetv1.JobSet{}
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(js), got)).To(Succeed())
-		Expect(got.Annotations).To(HaveKeyWithValue(jobsetv1.StartupPolicyAnnotationKey, string(jobset.InOrder)))
 		Expect(got.Spec.ReplicatedJobs[0].DependsOn).To(BeEmpty())
 		Expect(got.Spec.ReplicatedJobs[1].DependsOn).To(Equal([]jobsetv1.DependsOn{{Name: "leader", Status: jobsetv1.DependencyReady}}))
 		Expect(got.Spec.FailurePolicy.RestartPolicy).To(Equal(ptr.To(jobsetv1.BlockingRecreate)))
@@ -105,51 +108,13 @@ var _ = Describe("JobSet conversion webhook", func() {
 		stored := &jobset.JobSet{}
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(js), stored)).To(Succeed())
 		Expect(stored.Labels).To(HaveKeyWithValue("updated", "true"))
-		Expect(stored.Spec.StartupPolicy).To(Equal(&jobset.StartupPolicy{StartupPolicyOrder: jobset.InOrder}))
-		Expect(stored.Annotations).NotTo(HaveKey(jobsetv1.StartupPolicyAnnotationKey))
-		for _, rj := range stored.Spec.ReplicatedJobs {
-			Expect(rj.DependsOn).To(BeEmpty())
-		}
+		Expect(stored.Spec.StartupPolicy).To(Equal(&jobset.StartupPolicy{StartupPolicyOrder: jobset.AnyOrder}))
+		Expect(stored.Spec.ReplicatedJobs[0].DependsOn).To(BeEmpty())
+		Expect(stored.Spec.ReplicatedJobs[1].DependsOn).To(Equal([]jobset.DependsOn{{Name: "leader", Status: jobset.DependencyReady}}))
 		Expect(stored.Spec.FailurePolicy.RestartStrategy).To(Equal(jobset.BlockingRecreate))
 	})
 
-	It("rejects a v1 update of an InOrder JobSet that drops the annotation", func() {
-		// Known limitation: the conversion cannot see the stored object, so
-		// without the annotation the JobSet converts to AnyOrder plus a dependsOn
-		// chain, which the immutability rules reject.
-		js := newJobSet("drop-annotation", ns.Name).
-			StartupPolicy(&jobset.StartupPolicy{StartupPolicyOrder: jobset.InOrder}).
-			Obj()
-		Expect(k8sClient.Create(ctx, js)).To(Succeed())
-
-		got := &jobsetv1.JobSet{}
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(js), got)).To(Succeed())
-		delete(got.Annotations, jobsetv1.StartupPolicyAnnotationKey)
-		err := k8sClient.Update(ctx, got)
-		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected an Invalid error, got %v", err)
-		Expect(err.Error()).To(ContainSubstring("immutable"))
-
-		stored := &jobset.JobSet{}
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(js), stored)).To(Succeed())
-		Expect(stored.Spec.StartupPolicy).To(Equal(&jobset.StartupPolicy{StartupPolicyOrder: jobset.InOrder}))
-	})
-
-	It("does not store a stray annotation on a v1 create", func() {
-		in := newV1JobSet("stray-annotation", ns.Name)
-		in.Annotations = map[string]string{jobsetv1.StartupPolicyAnnotationKey: string(jobset.InOrder)}
-		Expect(k8sClient.Create(ctx, in)).To(Succeed())
-
-		stored := &jobset.JobSet{}
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(in), stored)).To(Succeed())
-		Expect(stored.Spec.StartupPolicy).To(Equal(&jobset.StartupPolicy{StartupPolicyOrder: jobset.AnyOrder}))
-		Expect(stored.Annotations).NotTo(HaveKey(jobsetv1.StartupPolicyAnnotationKey))
-
-		got := &jobsetv1.JobSet{}
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(in), got)).To(Succeed())
-		Expect(got.Annotations).NotTo(HaveKey(jobsetv1.StartupPolicyAnnotationKey))
-	})
-
-	It("keeps a v1 Ready chain without the annotation as dependsOn", func() {
+	It("keeps a v1 Ready chain as dependsOn", func() {
 		in := newV1JobSet("ready-chain", ns.Name)
 		chain := []jobsetv1.DependsOn{{Name: "leader", Status: jobsetv1.DependencyReady}}
 		in.Spec.ReplicatedJobs[1].DependsOn = chain
@@ -162,7 +127,6 @@ var _ = Describe("JobSet conversion webhook", func() {
 
 		got := &jobsetv1.JobSet{}
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(in), got)).To(Succeed())
-		Expect(got.Annotations).NotTo(HaveKey(jobsetv1.StartupPolicyAnnotationKey))
 		Expect(got.Spec.ReplicatedJobs[1].DependsOn).To(Equal(chain))
 	})
 
@@ -211,7 +175,6 @@ var _ = Describe("JobSet conversion webhook", func() {
 		By("reading it back as v1")
 		got := &jobsetv1.JobSet{}
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(in), got)).To(Succeed())
-		Expect(got.Annotations).NotTo(HaveKey(jobsetv1.StartupPolicyAnnotationKey))
 		Expect(got.Spec.ReplicatedJobs[1].DependsOn).To(Equal(in.Spec.ReplicatedJobs[1].DependsOn))
 	})
 
