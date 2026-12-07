@@ -366,24 +366,7 @@ func TestConstructJobsFromTemplate(t *testing.T) {
 			},
 		},
 		{
-			name: "job creation blocked until all previous jobs no longer exist",
-			js: testutils.MakeJobSet(jobSetName, ns).
-				FailurePolicy(&jobset.FailurePolicy{
-					RestartStrategy: jobset.BlockingRecreate,
-				}).
-				ReplicatedJob(testutils.MakeReplicatedJob(replicatedJobName).
-					Job(testutils.MakeJobTemplate(jobName, ns).Obj()).
-					Replicas(2).
-					Obj()).Obj(),
-			ownedJobs: &childJobs{
-				previous: []*batchv1.Job{
-					testutils.MakeJob("test-jobset-replicated-job-0", ns).Obj(),
-				},
-			},
-			want: nil,
-		},
-		{
-			name:              "multiple replicated jobs",
+			name:              "only missing Jobs are created across replicated jobs",
 			restartJobEnabled: true,
 			js: testutils.MakeJobSet(jobSetName, ns).
 				ReplicatedJob(testutils.MakeReplicatedJob("replicated-job-A").
@@ -409,17 +392,11 @@ func TestConstructJobsFromTemplate(t *testing.T) {
 						jobIdx:            0}).
 						Suspend(false).Obj(),
 				},
+				successful: []*batchv1.Job{
+					testutils.MakeJob("test-jobset-replicated-job-A-0", ns).Obj(),
+				},
 			},
 			want: []*batchv1.Job{
-				makeJob(&makeJobArgs{
-					jobSetName:        jobSetName,
-					replicatedJobName: "replicated-job-A",
-					groupName:         "default",
-					jobName:           "test-jobset-replicated-job-A-0",
-					ns:                ns,
-					replicas:          1,
-					jobIdx:            0}).
-					Suspend(false).Obj(),
 				makeJob(&makeJobArgs{
 					jobSetName:        jobSetName,
 					replicatedJobName: "replicated-job-B",
@@ -1093,8 +1070,9 @@ func TestConstructJobsFromTemplate(t *testing.T) {
 
 			// Now get the actual output of constructJobsFromTemplate, and diff the results.
 			var got []*batchv1.Job
+			existingJobNames := tc.ownedJobs.names()
 			for _, rjob := range tc.js.Spec.ReplicatedJobs {
-				jobs := constructJobsFromTemplate(tc.js, &rjob, tc.ownedJobs)
+				jobs := constructJobsFromTemplate(tc.js, &rjob, existingJobNames)
 				got = append(got, jobs...)
 			}
 

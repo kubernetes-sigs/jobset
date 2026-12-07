@@ -39,6 +39,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
@@ -75,6 +76,20 @@ type childJobs struct {
 	// Jobs from a previous restart (marked for deletion) are mutually exclusive
 	// with the set of jobs in active, successful, and failed.
 	previous []*batchv1.Job
+}
+
+func (jobs *childJobs) names() sets.Set[string] {
+	n := len(jobs.active) + len(jobs.successful) + len(jobs.failed) + len(jobs.previous)
+	if n == 0 {
+		return nil
+	}
+	names := make(sets.Set[string], n)
+	for _, bucket := range [...][]*batchv1.Job{jobs.active, jobs.successful, jobs.failed, jobs.previous} {
+		for _, job := range bucket {
+			names.Insert(job.Name)
+		}
+	}
+	return names
 }
 
 // statusUpdateOpts tracks if a JobSet status update should be performed at the end of the reconciliation
@@ -923,11 +938,18 @@ func (r *JobSetReconciler) reconcileReplicatedJobs(ctx context.Context, js *jobs
 	log := ctrl.LoggerFrom(ctx)
 	startupPolicy := js.Spec.StartupPolicy
 
+	// BlockingRecreate waits for every Job from the previous restart to be deleted.
+	blockJobCreation := len(ownedJobs.previous) > 0 && js.Spec.FailurePolicy != nil &&
+		js.Spec.FailurePolicy.RestartStrategy == jobset.BlockingRecreate
+	var existingJobNames sets.Set[string]
+	if !blockJobCreation {
+		existingJobNames = ownedJobs.names()
+	}
+
 	// Map where key is the Job name and value is the Job replicas.
 	rJobsReplicas := map[string]int32{}
 
 	for _, replicatedJob := range js.Spec.ReplicatedJobs {
-		jobs := constructJobsFromTemplate(js, &replicatedJob, ownedJobs)
 		replicatedJobStatus := findReplicatedJobStatus(replicatedJobStatuses, replicatedJob.Name)
 
 		rJobsReplicas[replicatedJob.Name] = replicatedJob.Replicas
@@ -943,11 +965,13 @@ func (r *JobSetReconciler) reconcileReplicatedJobs(ctx context.Context, js *jobs
 			continue
 		}
 
-		// Create jobs as necessary.
-		if err := r.createJobs(ctx, js, jobs); err != nil {
-			log.Error(err, "creating jobs")
-			r.Record.Eventf(js, nil, corev1.EventTypeWarning, constants.JobCreationFailedReason, "Reconciling", err.Error())
-			return err
+		if !blockJobCreation {
+			jobs := constructJobsFromTemplate(js, &replicatedJob, existingJobNames)
+			if err := r.createJobs(ctx, js, jobs); err != nil {
+				log.Error(err, "creating jobs")
+				r.Record.Eventf(js, nil, corev1.EventTypeWarning, constants.JobCreationFailedReason, "Reconciling", err.Error())
+				return err
+			}
 		}
 
 		// If we are using inOrder StartupPolicy, then we return to wait for jobs to be ready.
@@ -1210,18 +1234,11 @@ func executeSuccessPolicy(js *jobset.JobSet, ownedJobs *childJobs, updateStatusO
 	return false
 }
 
-func constructJobsFromTemplate(js *jobset.JobSet, rjob *jobset.ReplicatedJob, ownedJobs *childJobs) []*batchv1.Job {
+func constructJobsFromTemplate(js *jobset.JobSet, rjob *jobset.ReplicatedJob, existingJobNames sets.Set[string]) []*batchv1.Job {
 	var jobs []*batchv1.Job
-	// If the JobSet is using the BlockingRecreate failure policy, we should not create any new jobs until
-	// all the jobs slated for deletion (i.e. from the last restart index) have been deleted.
-	useBlockingRecreate := js.Spec.FailurePolicy != nil && js.Spec.FailurePolicy.RestartStrategy == jobset.BlockingRecreate
-	if len(ownedJobs.previous) > 0 && useBlockingRecreate {
-		return jobs
-	}
-
 	for jobIdx := 0; jobIdx < int(rjob.Replicas); jobIdx++ {
 		jobName := placement.GenJobName(js.Name, rjob.Name, jobIdx)
-		if create := shouldCreateJob(jobName, ownedJobs); !create {
+		if existingJobNames.Has(jobName) {
 			continue
 		}
 		job := constructJob(js, rjob, jobIdx)
@@ -1297,19 +1314,6 @@ func addTaintToleration(job *batchv1.Job) {
 			Effect:   corev1.TaintEffectNoSchedule,
 		},
 	)
-}
-
-func shouldCreateJob(jobName string, ownedJobs *childJobs) bool {
-	// Check if this job exists already.
-	// TODO: maybe we can use a job map here so we can do O(1) lookups
-	// to check if the job already exists, rather than a linear scan
-	// through all the jobs owned by the jobset.
-	for _, job := range slices.Concat(ownedJobs.active, ownedJobs.successful, ownedJobs.failed, ownedJobs.previous) {
-		if jobName == job.Name {
-			return false
-		}
-	}
-	return true
 }
 
 // labelAndAnnotateObjects adds standard JobSet related labels and annotations a k8s object.
