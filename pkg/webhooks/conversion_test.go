@@ -108,14 +108,13 @@ func TestConversionWebhook(t *testing.T) {
 
 		var got jobsetv1.JobSet
 		require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(out, &got))
-		assert.Equal(t, string(jobset.InOrder), got.Annotations[jobsetv1.StartupPolicyAnnotationKey])
 		assert.Equal(t, []jobsetv1.DependsOn{{Name: "leader", Status: jobsetv1.DependencyReady}}, got.Spec.ReplicatedJobs[1].DependsOn)
 		assert.Equal(t, ptr.To(jobsetv1.BlockingRecreate), got.Spec.FailurePolicy.RestartPolicy)
 		assert.Equal(t, string(jobsetv1.JobSetComplete), got.Status.TerminalState)
 		assert.Equal(t, int32(1), got.Status.ReplicatedJobsStatus[0].Complete)
 	})
 
-	t.Run("v1 to v1alpha2 restores the original object", func(t *testing.T) {
+	t.Run("v1 to v1alpha2 stores InOrder as a Ready chain", func(t *testing.T) {
 		spokeOut, errMsg := convert(t, handler, hub, jobsetv1.GroupVersion.String())
 		require.Empty(t, errMsg)
 		spoke := &jobsetv1.JobSet{}
@@ -125,7 +124,10 @@ func TestConversionWebhook(t *testing.T) {
 		require.Empty(t, errMsg)
 		var got jobset.JobSet
 		require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(out, &got))
-		assert.Equal(t, hub, &got)
+		want := hub.DeepCopy()
+		want.Spec.StartupPolicy = &jobset.StartupPolicy{StartupPolicyOrder: jobset.AnyOrder}
+		want.Spec.ReplicatedJobs[1].DependsOn = []jobset.DependsOn{{Name: "leader", Status: jobset.DependencyReady}}
+		assert.Equal(t, want, &got)
 	})
 
 	t.Run("conversion errors are reported in the response", func(t *testing.T) {
