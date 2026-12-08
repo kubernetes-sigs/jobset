@@ -275,8 +275,18 @@ func (j *jobSetWebhook) ValidateCreate(ctx context.Context, js *jobset.JobSet) (
 			allErrs = append(allErrs, field.Invalid(fieldPath.Child("name"), longestJobName, errMessage))
 		}
 		// Check that the generated pod names for the replicated job is DNS 1035 compliant.
-		for _, err := range validatePodNames(jobSetNameForValidation, &rJob, fieldPath) {
-			allErrs = append(allErrs, err)
+		isIndexedJob := rJob.Template.Spec.CompletionMode != nil && *rJob.Template.Spec.CompletionMode == batchv1.IndexedCompletion
+		if isIndexedJob && rJob.Template.Spec.Completions != nil {
+			maxJobIndex := strconv.Itoa(int(rJob.Replicas - 1))
+			maxPodIndex := strconv.Itoa(int(*rJob.Template.Spec.Completions - 1))
+			// Add 5 char suffix to the deterministic part of the pod name to validate the full pod name is compliant.
+			longestPodName := placement.GenPodName(jobSetNameForValidation, rJob.Name, maxJobIndex, maxPodIndex) + "-abcde"
+			for _, errMessage := range validation.IsDNS1035Label(longestPodName) {
+				if strings.Contains(errMessage, dns1035MaxLengthExceededErrorMsg) {
+					errMessage = podNameTooLongErrorMsg
+				}
+				allErrs = append(allErrs, field.Invalid(fieldPath.Child("name"), longestJobName, errMessage))
+			}
 		}
 
 		// Check that DependsOn references the previous ReplicatedJob.
@@ -790,10 +800,8 @@ func getJobSetNameForValidation(js *jobset.JobSet) string {
 	return ""
 }
 
-// validatePodNames checks that the pod names generated for an Indexed
-// ReplicatedJob are DNS 1035 compliant. The longest name uses the largest Job
-// and pod indexes. The Job controller also uses the deterministic part of the
-// name as the pod hostname, so the check must hold for any completions value.
+// validatePodNames applies the create-time pod name check to an elastic
+// completions update.
 func validatePodNames(jobSetName string, rJob *jobset.ReplicatedJob, fieldPath *field.Path) field.ErrorList {
 	isIndexedJob := rJob.Template.Spec.CompletionMode != nil && *rJob.Template.Spec.CompletionMode == batchv1.IndexedCompletion
 	if !isIndexedJob || rJob.Template.Spec.Completions == nil {
