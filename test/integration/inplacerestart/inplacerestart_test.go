@@ -278,10 +278,97 @@ var _ = ginkgo.Describe("JobSet with InPlaceRestart strategy", func() {
 			g.Expect(got.Status.PreviousInPlaceRestartAttempt).To(gomega.Equal(ptr.To[int32](0)))
 			g.Expect(got.Status.CurrentInPlaceRestartAttempt).To(gomega.BeNil())
 		}, timeout, interval).Should(gomega.Succeed())
+		gomega.Consistently(func(g gomega.Gomega) {
+			var got jobset.JobSet
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(js2), &got)).To(gomega.Succeed())
+			g.Expect(got.Status.CurrentInPlaceRestartAttempt).To(gomega.BeNil())
+		}, time.Second, interval).Should(gomega.Succeed())
 
 		ginkgo.By("creating the second active Pod at index 1 and verifying the barrier lifts to 1")
 		createPodForJob(job2, "test-js-rjob-0-new-1", 1, 1)
 		waitForCurrentAttempt(js2, 1)
+	})
+
+	ginkgo.It("deduplicates duplicate indices and uses Job CompletedIndexes after PodGC", func() {
+		jobTemplate := testingutil.MakeJobTemplate("job", ns.Name).
+			PodSpec(testingutil.TestPodSpec).
+			CompletionMode(batchv1.IndexedCompletion).
+			Parallelism(3).
+			Completions(3).
+			Obj()
+		jobTemplate.Spec.BackoffLimit = ptr.To[int32](math.MaxInt32)
+		jobTemplate.Spec.PodReplacementPolicy = ptr.To(batchv1.Failed)
+
+		js := testingutil.MakeJobSet("test-js", ns.Name).
+			SuccessPolicy(&jobset.SuccessPolicy{Operator: jobset.OperatorAll, TargetReplicatedJobs: []string{}}).
+			EnableDNSHostnames(true).
+			FailurePolicy(&jobset.FailurePolicy{
+				MaxRestarts:     3,
+				RestartStrategy: jobset.InPlaceRestart,
+			}).
+			ReplicatedJob(testingutil.MakeReplicatedJob("rjob").
+				Job(jobTemplate).
+				Replicas(1).
+				Obj()).
+			Obj()
+
+		ginkgo.By("creating a 3-Pod Indexed JobSet and initial Pods at attempt 0")
+		gomega.Expect(k8sClient.Create(ctx, js)).To(gomega.Succeed())
+		job0 := waitForChildJob(ns.Name, "test-js-rjob-0", nil)
+		pod0 := createPodForJob(job0, "test-js-rjob-0-0", 0, 0)
+		pod1 := createPodForJob(job0, "test-js-rjob-0-1", 1, 0)
+		pod2 := createPodForJob(job0, "test-js-rjob-0-2", 2, 0)
+		waitForCurrentAttempt(js, 0)
+
+		ginkgo.By("adding duplicate PodSucceeded at index 0 while index 2 is missing and index 1 is at attempt 1")
+		pod0Dup := createPodForJob(job0, "test-js-rjob-0-0-dup", 0, 0)
+		markPodSucceeded(pod0)
+		markPodSucceeded(pod0Dup)
+		gomega.Expect(k8sClient.Delete(ctx, pod2)).To(gomega.Succeed())
+		patchPodAttempt(pod1, 1)
+
+		gomega.Eventually(func(g gomega.Gomega) {
+			var got jobset.JobSet
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(js), &got)).To(gomega.Succeed())
+			g.Expect(got.Status.PreviousInPlaceRestartAttempt).To(gomega.Equal(ptr.To[int32](0)))
+			g.Expect(got.Status.CurrentInPlaceRestartAttempt).To(gomega.Equal(ptr.To[int32](0)))
+		}, timeout, interval).Should(gomega.Succeed())
+		gomega.Consistently(func(g gomega.Gomega) {
+			var got jobset.JobSet
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(js), &got)).To(gomega.Succeed())
+			g.Expect(got.Status.CurrentInPlaceRestartAttempt).To(gomega.Equal(ptr.To[int32](0)))
+		}, time.Second, interval).Should(gomega.Succeed())
+
+		ginkgo.By("simulating PodGC deletion of index 0 Pods, setting Job CompletedIndexes=\"0\", and adding a duplicate active Pod at index 0")
+		gomega.Expect(k8sClient.Delete(ctx, pod0)).To(gomega.Succeed())
+		gomega.Expect(k8sClient.Delete(ctx, pod0Dup)).To(gomega.Succeed())
+		gomega.Eventually(func(g gomega.Gomega) {
+			g.Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{}))).To(gomega.BeTrue())
+			g.Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(pod0Dup), &corev1.Pod{}))).To(gomega.BeTrue())
+		}, timeout, interval).Should(gomega.Succeed())
+
+		gomega.Eventually(func(g gomega.Gomega) {
+			var got batchv1.Job
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(job0), &got)).To(gomega.Succeed())
+			if got.Status.StartTime == nil {
+				got.Status.StartTime = ptr.To(metav1.Now())
+			}
+			got.Status.Active = 2
+			got.Status.Succeeded = 1
+			got.Status.CompletedIndexes = "0"
+			g.Expect(k8sClient.Status().Update(ctx, &got)).To(gomega.Succeed())
+		}, timeout, interval).Should(gomega.Succeed())
+		createPodForJob(job0, "test-js-rjob-0-0-dup-active", 0, 1)
+
+		gomega.Consistently(func(g gomega.Gomega) {
+			var got jobset.JobSet
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(js), &got)).To(gomega.Succeed())
+			g.Expect(got.Status.CurrentInPlaceRestartAttempt).To(gomega.Equal(ptr.To[int32](0)))
+		}, time.Second, interval).Should(gomega.Succeed())
+
+		ginkgo.By("creating the remaining active Pod at index 2 and verifying the barrier lifts to 1 via Job CompletedIndexes")
+		createPodForJob(job0, "test-js-rjob-0-2-new", 2, 1)
+		waitForCurrentAttempt(js, 1)
 	})
 })
 

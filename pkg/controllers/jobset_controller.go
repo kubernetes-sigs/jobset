@@ -372,7 +372,7 @@ func (r *JobSetReconciler) reconcile(ctx context.Context, js *jobset.JobSet, upd
 	// ready and in the new "in-place restart attempt".
 	if isInPlaceRestartStrategy(js) {
 		if features.Enabled(features.InPlaceRestart) {
-			if err := r.reconcileInPlaceRestart(ctx, js, updateStatusOpts); err != nil {
+			if err := r.reconcileInPlaceRestart(ctx, js, ownedJobs, updateStatusOpts); err != nil {
 				log.Error(err, "reconciling in-place restart")
 				return ctrl.Result{}, err
 			}
