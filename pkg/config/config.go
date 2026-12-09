@@ -74,6 +74,9 @@ func addTo(o *ctrl.Options, cfg *configapi.Configuration) {
 			wo.CertDir = cfg.Webhook.CertDir
 		}
 
+		// Serve webhooks over HTTP/1.1 only, matching the metrics server.
+		wo.TLSOpts = append(wo.TLSOpts, tlsconfig.DisableHTTP2)
+
 		// Apply TLS configuration if feature gate is enabled
 		if features.Enabled(features.TLSOptions) && cfg.TLS != nil {
 			tlsOpts, err := tlsconfig.ParseTLSOptions(cfg.TLS)
