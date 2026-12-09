@@ -271,7 +271,7 @@ func TestGetInPlaceRestartAttempts(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := getPodInPlaceRestartState(tc.js, tc.ownedJobs, tc.childPods)
+			got, err := getPodInPlaceRestartState(tc.js, buildReplicatedJobMap(tc.js), tc.ownedJobs, tc.childPods)
 			if (err != nil) != tc.wantErr {
 				t.Errorf("getPodInPlaceRestartState() error = %v, wantErr %v", err, tc.wantErr)
 				return
@@ -311,13 +311,13 @@ func TestAddCompletedIndexes(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			gotSlots := make(map[podSlot]struct{})
-			addCompletedIndexes(gotSlots, "rj-1", 0, tc.completedIndexes, tc.completions)
-			wantSlots := make(map[podSlot]struct{}, len(tc.want))
+			gotIndexes := make(map[int]struct{})
+			addCompletedIndexes(gotIndexes, tc.completedIndexes, tc.completions)
+			wantIndexes := make(map[int]struct{}, len(tc.want))
 			for _, idx := range tc.want {
-				wantSlots[podSlot{replicatedJob: "rj-1", jobIndex: 0, completionIndex: idx}] = struct{}{}
+				wantIndexes[idx] = struct{}{}
 			}
-			if diff := cmp.Diff(wantSlots, gotSlots, cmp.AllowUnexported(podSlot{})); diff != "" {
+			if diff := cmp.Diff(wantIndexes, gotIndexes); diff != "" {
 				t.Errorf("addCompletedIndexes() mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -1865,6 +1865,220 @@ func TestReconcileInPlaceRestart(t *testing.T) {
 			},
 			wantShouldUpdate: true,
 		},
+		{
+			name: "Early-completed child Job via SuccessPolicy counts all its slots and lifts barrier for sibling Job",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts:     3,
+					RestartStrategy: jobset.InPlaceRestart,
+				}).
+				ReplicatedJob(testutils.MakeReplicatedJob("rj-1").
+					Replicas(2).
+					Job(testutils.MakeJobTemplate("job-1", "default").
+						CompletionMode(batchv1.IndexedCompletion).
+						Parallelism(3).
+						Completions(3).Obj()).Obj()).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+				}).Obj(),
+			ownedJobs: &childJobs{
+				successful: []*batchv1.Job{
+					makeTestOwnedJobAtIndex("0", batchv1.IndexedCompletion, 3, 1, "0", true),
+				},
+				active: []*batchv1.Job{
+					makeTestOwnedJobAtIndex("1", batchv1.IndexedCompletion, 3, 0, "", false),
+				},
+			},
+			pods: []corev1.Pod{
+				testutils.MakePod("pod-job0-lingering", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:        "test-jobset",
+						jobset.ReplicatedJobNameKey: "rj-1",
+						jobset.JobIndexKey:          "0",
+					}).
+					Annotations(map[string]string{
+						batchv1.JobCompletionIndexAnnotation: "1",
+						jobset.InPlaceRestartAttemptKey:      "0",
+					}).Obj(),
+				testutils.MakePod("pod-job1-0", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:        "test-jobset",
+						jobset.ReplicatedJobNameKey: "rj-1",
+						jobset.JobIndexKey:          "1",
+					}).
+					Annotations(map[string]string{
+						batchv1.JobCompletionIndexAnnotation: "0",
+						jobset.InPlaceRestartAttemptKey:      "1",
+					}).Obj(),
+				testutils.MakePod("pod-job1-1", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:        "test-jobset",
+						jobset.ReplicatedJobNameKey: "rj-1",
+						jobset.JobIndexKey:          "1",
+					}).
+					Annotations(map[string]string{
+						batchv1.JobCompletionIndexAnnotation: "1",
+						jobset.InPlaceRestartAttemptKey:      "1",
+					}).Obj(),
+				testutils.MakePod("pod-job1-2", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:        "test-jobset",
+						jobset.ReplicatedJobNameKey: "rj-1",
+						jobset.JobIndexKey:          "1",
+					}).
+					Annotations(map[string]string{
+						batchv1.JobCompletionIndexAnnotation: "2",
+						jobset.InPlaceRestartAttemptKey:      "1",
+					}).Obj(),
+			},
+			wantStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt: ptr.To[int32](1),
+			},
+			wantShouldUpdate: true,
+		},
+		{
+			name: "NonIndexed duplicate active Pods in one Job with missing sibling Job keeps barrier closed",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts:     3,
+					RestartStrategy: jobset.InPlaceRestart,
+				}).
+				ReplicatedJob(testutils.MakeReplicatedJob("rj-1").
+					Replicas(2).
+					Job(testutils.MakeJobTemplate("job-1", "default").
+						CompletionMode(batchv1.NonIndexedCompletion).
+						Parallelism(1).
+						Completions(1).Obj()).Obj()).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+				}).Obj(),
+			pods: []corev1.Pod{
+				testutils.MakePod("pod-job0-a", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:        "test-jobset",
+						jobset.ReplicatedJobNameKey: "rj-1",
+						jobset.JobIndexKey:          "0",
+					}).
+					Annotations(map[string]string{
+						jobset.InPlaceRestartAttemptKey: "1",
+					}).Obj(),
+				testutils.MakePod("pod-job0-b", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:        "test-jobset",
+						jobset.ReplicatedJobNameKey: "rj-1",
+						jobset.JobIndexKey:          "0",
+					}).
+					Annotations(map[string]string{
+						jobset.InPlaceRestartAttemptKey: "1",
+					}).Obj(),
+			},
+			wantStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt:  ptr.To[int32](0),
+				PreviousInPlaceRestartAttempt: ptr.To[int32](0),
+			},
+			wantShouldUpdate: true,
+		},
+		{
+			name: "NonIndexed duplicate active Pod with missing annotation keeps barrier closed",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts:     3,
+					RestartStrategy: jobset.InPlaceRestart,
+				}).
+				ReplicatedJob(testutils.MakeReplicatedJob("rj-1").
+					Replicas(2).
+					Job(testutils.MakeJobTemplate("job-1", "default").
+						CompletionMode(batchv1.NonIndexedCompletion).
+						Parallelism(1).
+						Completions(1).Obj()).Obj()).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+				}).Obj(),
+			pods: []corev1.Pod{
+				testutils.MakePod("pod-job0-ready", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:        "test-jobset",
+						jobset.ReplicatedJobNameKey: "rj-1",
+						jobset.JobIndexKey:          "0",
+					}).
+					Annotations(map[string]string{
+						jobset.InPlaceRestartAttemptKey: "1",
+					}).Obj(),
+				testutils.MakePod("pod-job0-unready", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:        "test-jobset",
+						jobset.ReplicatedJobNameKey: "rj-1",
+						jobset.JobIndexKey:          "0",
+					}).Obj(),
+				testutils.MakePod("pod-job1", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:        "test-jobset",
+						jobset.ReplicatedJobNameKey: "rj-1",
+						jobset.JobIndexKey:          "1",
+					}).
+					Annotations(map[string]string{
+						jobset.InPlaceRestartAttemptKey: "1",
+					}).Obj(),
+			},
+			wantStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt:  ptr.To[int32](0),
+				PreviousInPlaceRestartAttempt: ptr.To[int32](0),
+			},
+			wantShouldUpdate: true,
+		},
+		{
+			name: "NonIndexed duplicate PodSucceeded Pods in one Job with missing sibling Job keeps barrier closed",
+			js: testutils.MakeJobSet("test-jobset", "default").
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts:     3,
+					RestartStrategy: jobset.InPlaceRestart,
+				}).
+				ReplicatedJob(testutils.MakeReplicatedJob("rj-1").
+					Replicas(3).
+					Job(testutils.MakeJobTemplate("job-1", "default").
+						CompletionMode(batchv1.NonIndexedCompletion).
+						Parallelism(1).
+						Completions(1).Obj()).Obj()).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+				}).Obj(),
+			pods: []corev1.Pod{
+				testutils.MakePod("pod-job0-a", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:        "test-jobset",
+						jobset.ReplicatedJobNameKey: "rj-1",
+						jobset.JobIndexKey:          "0",
+					}).
+					SetStatus(corev1.PodStatus{Phase: corev1.PodSucceeded}).
+					Annotations(map[string]string{
+						jobset.InPlaceRestartAttemptKey: "0",
+					}).Obj(),
+				testutils.MakePod("pod-job0-b", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:        "test-jobset",
+						jobset.ReplicatedJobNameKey: "rj-1",
+						jobset.JobIndexKey:          "0",
+					}).
+					SetStatus(corev1.PodStatus{Phase: corev1.PodSucceeded}).
+					Annotations(map[string]string{
+						jobset.InPlaceRestartAttemptKey: "0",
+					}).Obj(),
+				testutils.MakePod("pod-job2", "default").
+					Labels(map[string]string{
+						jobset.JobSetNameKey:        "test-jobset",
+						jobset.ReplicatedJobNameKey: "rj-1",
+						jobset.JobIndexKey:          "2",
+					}).
+					Annotations(map[string]string{
+						jobset.InPlaceRestartAttemptKey: "1",
+					}).Obj(),
+			},
+			wantStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt:  ptr.To[int32](0),
+				PreviousInPlaceRestartAttempt: ptr.To[int32](0),
+			},
+			wantShouldUpdate: true,
+		},
 	}
 
 	for _, tc := range tests {
@@ -1913,10 +2127,14 @@ func TestReconcileInPlaceRestart(t *testing.T) {
 }
 
 func makeTestOwnedJob(mode batchv1.CompletionMode, completions, succeeded int32, completedIndexes string) *batchv1.Job {
-	job := testutils.MakeJob("test-jobset-rj-1-0", "default").
+	return makeTestOwnedJobAtIndex("0", mode, completions, succeeded, completedIndexes, false)
+}
+
+func makeTestOwnedJobAtIndex(jobIdx string, mode batchv1.CompletionMode, completions, succeeded int32, completedIndexes string, complete bool) *batchv1.Job {
+	job := testutils.MakeJob("test-jobset-rj-1-"+jobIdx, "default").
 		JobLabels(map[string]string{
 			jobset.ReplicatedJobNameKey: "rj-1",
-			jobset.JobIndexKey:          "0",
+			jobset.JobIndexKey:          jobIdx,
 		}).
 		Parallelism(completions).
 		Completions(completions).
@@ -1924,6 +2142,12 @@ func makeTestOwnedJob(mode batchv1.CompletionMode, completions, succeeded int32,
 		Obj()
 	job.Spec.CompletionMode = ptr.To(mode)
 	job.Status.CompletedIndexes = completedIndexes
+	if complete {
+		job.Status.Conditions = []batchv1.JobCondition{{
+			Type:   batchv1.JobComplete,
+			Status: corev1.ConditionTrue,
+		}}
+	}
 	return job
 }
 

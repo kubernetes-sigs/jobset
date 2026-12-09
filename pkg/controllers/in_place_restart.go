@@ -37,10 +37,15 @@ type jobSlot struct {
 	jobIndex      int
 }
 
-type podSlot struct {
-	replicatedJob   string
-	jobIndex        int
-	completionIndex int
+type jobPodProgress struct {
+	complete         bool
+	completedIndexes map[int]struct{}
+	nonIndexedDone   int
+	jobSucceeded     int
+	readyIndexes     map[int]struct{}
+	unreadyIndexes   map[int]struct{}
+	unindexedActive  int
+	unindexedUnready bool
 }
 
 type inPlaceRestartPodState struct {
@@ -65,7 +70,8 @@ func (r *JobSetReconciler) reconcileInPlaceRestart(ctx context.Context, js *jobs
 		log.Error(err, "getting associated pods")
 		return err
 	}
-	currentPods := filterCurrentPods(js, associatedPods)
+	rjobs := buildReplicatedJobMap(js)
+	currentPods := filterCurrentPods(js, rjobs, associatedPods)
 
 	// Fail JobSet if any container has exceeded max restarts
 	// This is only done for handling the specific edge case of a container failing so fast that the barrier is never lifted
@@ -77,7 +83,7 @@ func (r *JobSetReconciler) reconcileInPlaceRestart(ctx context.Context, js *jobs
 	}
 
 	// Extract Pod in-place restart attempts and slot coverage from associated Pods and owned Jobs
-	podState, err := getPodInPlaceRestartState(js, ownedJobs, currentPods)
+	podState, err := getPodInPlaceRestartState(js, rjobs, ownedJobs, currentPods)
 	if err != nil {
 		log.Error(err, "getting Pod in-place restart attempts")
 		return err
@@ -152,23 +158,29 @@ func getMaxContainerRestartCount(associatedPods *corev1.PodList) int32 {
 	return maxRestartCount
 }
 
-func buildJobSpecMaps(js *jobset.JobSet) (map[string]*int32, map[string]int32) {
+func buildReplicatedJobMap(js *jobset.JobSet) map[string]*jobset.ReplicatedJob {
 	if js == nil {
-		return nil, nil
+		return nil
 	}
-	completionsByRJob := make(map[string]*int32, len(js.Spec.ReplicatedJobs))
-	replicasByRJob := make(map[string]int32, len(js.Spec.ReplicatedJobs))
+	rjobs := make(map[string]*jobset.ReplicatedJob, len(js.Spec.ReplicatedJobs))
 	for i := range js.Spec.ReplicatedJobs {
 		rjob := &js.Spec.ReplicatedJobs[i]
-		completionsByRJob[rjob.Name] = rjob.Template.Spec.Completions
-		replicasByRJob[rjob.Name] = rjob.Replicas
+		rjobs[rjob.Name] = rjob
 	}
-	return completionsByRJob, replicasByRJob
+	return rjobs
+}
+
+func getJobProgress(byJob map[jobSlot]*jobPodProgress, jslot jobSlot) *jobPodProgress {
+	p, ok := byJob[jslot]
+	if !ok {
+		p = &jobPodProgress{}
+		byJob[jslot] = p
+	}
+	return p
 }
 
 // filterCurrentPods returns associated Pods excluding terminating Pods, Pods from prior restarts, and out-of-bounds or invalid indices.
-func filterCurrentPods(js *jobset.JobSet, associatedPods *corev1.PodList) *corev1.PodList {
-	completionsByRJob, replicasByRJob := buildJobSpecMaps(js)
+func filterCurrentPods(js *jobset.JobSet, rjobs map[string]*jobset.ReplicatedJob, associatedPods *corev1.PodList) *corev1.PodList {
 	jobRestartsByRJob := make(map[string][]int32, len(js.Status.ReplicatedJobsStatus))
 	for i := range js.Status.ReplicatedJobsStatus {
 		rjs := &js.Status.ReplicatedJobsStatus[i]
@@ -177,7 +189,7 @@ func filterCurrentPods(js *jobset.JobSet, associatedPods *corev1.PodList) *corev
 
 	n := 0
 	for i := range associatedPods.Items {
-		if isCurrentPod(js, &associatedPods.Items[i], completionsByRJob, replicasByRJob, jobRestartsByRJob) {
+		if isCurrentPod(js, rjobs, &associatedPods.Items[i], jobRestartsByRJob) {
 			if n != i {
 				associatedPods.Items[n] = associatedPods.Items[i]
 			}
@@ -187,7 +199,7 @@ func filterCurrentPods(js *jobset.JobSet, associatedPods *corev1.PodList) *corev
 	return &corev1.PodList{Items: associatedPods.Items[:n]}
 }
 
-func isCurrentPod(js *jobset.JobSet, pod *corev1.Pod, completionsByRJob map[string]*int32, replicasByRJob map[string]int32, jobRestartsByRJob map[string][]int32) bool {
+func isCurrentPod(js *jobset.JobSet, rjobs map[string]*jobset.ReplicatedJob, pod *corev1.Pod, jobRestartsByRJob map[string][]int32) bool {
 	if !pod.DeletionTimestamp.IsZero() {
 		return false
 	}
@@ -202,14 +214,15 @@ func isCurrentPod(js *jobset.JobSet, pod *corev1.Pod, completionsByRJob map[stri
 		}
 	}
 	rjobName := pod.Labels[jobset.ReplicatedJobNameKey]
+	var rjob *jobset.ReplicatedJob
 	if rjobName != "" {
-		replicas, ok := replicasByRJob[rjobName]
-		if !ok {
+		rjob = rjobs[rjobName]
+		if rjob == nil {
 			return false
 		}
 		if rawJobIdx, ok := pod.Labels[jobset.JobIndexKey]; ok {
 			jobIdx, err := strconv.Atoi(rawJobIdx)
-			if err != nil || jobIdx < 0 || jobIdx >= int(replicas) {
+			if err != nil || jobIdx < 0 || jobIdx >= int(rjob.Replicas) {
 				return false
 			}
 			if rawJobRestarts, ok := pod.Labels[constants.JobRestartAttemptKey]; ok {
@@ -227,7 +240,7 @@ func isCurrentPod(js *jobset.JobSet, pod *corev1.Pod, completionsByRJob map[stri
 		if err != nil || compIdx < 0 {
 			return false
 		}
-		if completions := completionsByRJob[rjobName]; completions != nil && compIdx >= int(*completions) {
+		if rjob != nil && rjob.Template.Spec.Completions != nil && compIdx >= int(*rjob.Template.Spec.Completions) {
 			return false
 		}
 	}
@@ -236,49 +249,69 @@ func isCurrentPod(js *jobset.JobSet, pod *corev1.Pod, completionsByRJob map[stri
 
 // getPodInPlaceRestartState returns active Pod restart attempts, distinct covered active slots,
 // and distinct completed slots combined with current Job status for PodGC resilience.
-func getPodInPlaceRestartState(js *jobset.JobSet, ownedJobs *childJobs, associatedPods *corev1.PodList) (inPlaceRestartPodState, error) {
-	completionsByRJob, replicasByRJob := buildJobSpecMaps(js)
-	completedSlots := make(map[podSlot]struct{})
-	nonIndexedJobSucceeded := make(map[jobSlot]int)
-	collectCompletedJobSlots(js, ownedJobs, completionsByRJob, replicasByRJob, completedSlots, nonIndexedJobSucceeded)
+func getPodInPlaceRestartState(js *jobset.JobSet, rjobs map[string]*jobset.ReplicatedJob, ownedJobs *childJobs, associatedPods *corev1.PodList) (inPlaceRestartPodState, error) {
+	byJob := make(map[jobSlot]*jobPodProgress)
+	collectCompletedJobSlots(js, ownedJobs, rjobs, byJob)
 
-	unindexedSucceededByJob := make(map[jobSlot]int)
 	unindexedSucceededOther := 0
 	for i := range associatedPods.Items {
 		pod := &associatedPods.Items[i]
 		if !pod.DeletionTimestamp.IsZero() || pod.Status.Phase != corev1.PodSucceeded {
 			continue
 		}
-		if slot, ok := getPodSlot(pod, completionsByRJob, replicasByRJob); ok {
-			completedSlots[slot] = struct{}{}
-		} else if jslot, ok := getJobSlot(pod, replicasByRJob); ok {
-			unindexedSucceededByJob[jslot]++
-		} else {
+		jslot, ok := getJobSlot(pod, rjobs)
+		if !ok {
 			unindexedSucceededOther++
+			continue
+		}
+		p := getJobProgress(byJob, jslot)
+		if p.complete {
+			continue
+		}
+		if compIdx, ok := getCompletionIndex(pod, rjobs[jslot.replicatedJob].Template.Spec.Completions); ok {
+			if p.completedIndexes == nil {
+				p.completedIndexes = make(map[int]struct{})
+			}
+			p.completedIndexes[compIdx] = struct{}{}
+		} else {
+			p.nonIndexedDone++
 		}
 	}
 
 	attempts := []int32{}
-	readyActiveSlots := make(map[podSlot]struct{})
-	unreadyActiveSlots := make(map[podSlot]struct{})
-	unindexedActivePods := 0
+	unindexedActiveOther := 0
 	for i := range associatedPods.Items {
 		pod := &associatedPods.Items[i]
 		if !pod.DeletionTimestamp.IsZero() || pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded {
 			continue
 		}
-		slot, hasSlot := getPodSlot(pod, completionsByRJob, replicasByRJob)
-		if hasSlot {
-			if _, completed := completedSlots[slot]; completed {
+		jslot, hasJobSlot := getJobSlot(pod, rjobs)
+		var p *jobPodProgress
+		var compIdx int
+		var hasCompIdx bool
+		if hasJobSlot {
+			p = getJobProgress(byJob, jslot)
+			if p.complete {
 				continue
+			}
+			compIdx, hasCompIdx = getCompletionIndex(pod, rjobs[jslot.replicatedJob].Template.Spec.Completions)
+			if hasCompIdx {
+				if _, completed := p.completedIndexes[compIdx]; completed {
+					continue
+				}
 			}
 		}
 		rawPodInPlaceRestartAttempt, ok := pod.Annotations[jobset.InPlaceRestartAttemptKey]
 		// Skip it if the annotation is missing
 		// It is likely due to the time between the Pod being created and the agent creating the annotation
 		if !ok {
-			if hasSlot {
-				unreadyActiveSlots[slot] = struct{}{}
+			if hasCompIdx {
+				if p.unreadyIndexes == nil {
+					p.unreadyIndexes = make(map[int]struct{})
+				}
+				p.unreadyIndexes[compIdx] = struct{}{}
+			} else if hasJobSlot {
+				p.unindexedUnready = true
 			}
 			continue
 		}
@@ -287,45 +320,63 @@ func getPodInPlaceRestartState(js *jobset.JobSet, ownedJobs *childJobs, associat
 			return inPlaceRestartPodState{}, fmt.Errorf("invalid value for annotation %s, must be non-negative integer", jobset.InPlaceRestartAttemptKey)
 		}
 		attempts = append(attempts, int32(podInPlaceRestartAttempt))
-		if hasSlot {
-			readyActiveSlots[slot] = struct{}{}
+		if hasCompIdx {
+			if p.readyIndexes == nil {
+				p.readyIndexes = make(map[int]struct{})
+			}
+			p.readyIndexes[compIdx] = struct{}{}
+		} else if hasJobSlot {
+			p.unindexedActive++
 		} else {
-			unindexedActivePods++
+			unindexedActiveOther++
 		}
 	}
 
-	for slot := range unreadyActiveSlots {
-		delete(readyActiveSlots, slot)
-	}
+	completedCount := unindexedSucceededOther
+	coveredActive := unindexedActiveOther
+	for jslot, p := range byJob {
+		rjob := rjobs[jslot.replicatedJob]
+		if rjob == nil || rjob.Template.Spec.Completions == nil || *rjob.Template.Spec.Completions <= 0 {
+			completedCount += p.nonIndexedDone
+			if !p.unindexedUnready {
+				coveredActive += p.unindexedActive
+			}
+			continue
+		}
+		completions := int(*rjob.Template.Spec.Completions)
+		if p.complete {
+			completedCount += completions
+			continue
+		}
+		done := min(completions, max(len(p.completedIndexes)+p.nonIndexedDone, p.jobSucceeded))
+		completedCount += done
 
-	indexedCompletedByJob := make(map[jobSlot]int)
-	for slot := range completedSlots {
-		indexedCompletedByJob[jobSlot{replicatedJob: slot.replicatedJob, jobIndex: slot.jobIndex}]++
-	}
-	unindexedSucceededTotal := unindexedSucceededOther
-	for _, count := range unindexedSucceededByJob {
-		unindexedSucceededTotal += count
-	}
-	extraNonIndexedJobSucceeded := 0
-	for jslot, jobSucceeded := range nonIndexedJobSucceeded {
-		observed := indexedCompletedByJob[jslot] + unindexedSucceededByJob[jslot]
-		if jobSucceeded > observed {
-			extraNonIndexedJobSucceeded += jobSucceeded - observed
+		readyIdx := 0
+		for idx := range p.readyIndexes {
+			if _, unready := p.unreadyIndexes[idx]; !unready {
+				readyIdx++
+			}
+		}
+		coveredActive += readyIdx
+		if !p.unindexedUnready {
+			if remaining := completions - done - readyIdx; remaining > 0 {
+				coveredActive += min(p.unindexedActive, remaining)
+			}
 		}
 	}
 
 	return inPlaceRestartPodState{
 		attempts:       attempts,
-		coveredActive:  len(readyActiveSlots) + unindexedActivePods,
-		completedCount: len(completedSlots) + unindexedSucceededTotal + extraNonIndexedJobSucceeded,
+		coveredActive:  coveredActive,
+		completedCount: completedCount,
 	}, nil
 }
 
-func collectCompletedJobSlots(js *jobset.JobSet, ownedJobs *childJobs, completionsByRJob map[string]*int32, replicasByRJob map[string]int32, completedSlots map[podSlot]struct{}, nonIndexedJobSucceeded map[jobSlot]int) {
+func collectCompletedJobSlots(js *jobset.JobSet, ownedJobs *childJobs, rjobs map[string]*jobset.ReplicatedJob, byJob map[jobSlot]*jobPodProgress) {
 	if ownedJobs == nil {
 		return
 	}
-	for _, jobs := range [2][]*batchv1.Job{ownedJobs.active, ownedJobs.successful} {
+	collect := func(jobs []*batchv1.Job, fromSuccessful bool) {
 		for _, job := range jobs {
 			if job == nil || !job.DeletionTimestamp.IsZero() {
 				continue
@@ -335,16 +386,28 @@ func collectCompletedJobSlots(js *jobset.JobSet, ownedJobs *childJobs, completio
 					continue
 				}
 			}
-			jslot, ok := getJobSlot(job, replicasByRJob)
+			jslot, ok := getJobSlot(job, rjobs)
 			if !ok {
 				continue
 			}
-			completions := completionsByRJob[jslot.replicatedJob]
+			completions := rjobs[jslot.replicatedJob].Template.Spec.Completions
 			if completions == nil || *completions <= 0 {
 				continue
 			}
+			p := getJobProgress(byJob, jslot)
+			if p.complete {
+				continue
+			}
+			_, finishedType := JobFinished(job)
+			if fromSuccessful || finishedType == batchv1.JobComplete {
+				p.complete = true
+				continue
+			}
 			if job.Status.CompletedIndexes != "" {
-				addCompletedIndexes(completedSlots, jslot.replicatedJob, jslot.jobIndex, job.Status.CompletedIndexes, int(*completions))
+				if p.completedIndexes == nil {
+					p.completedIndexes = make(map[int]struct{})
+				}
+				addCompletedIndexes(p.completedIndexes, job.Status.CompletedIndexes, int(*completions))
 				continue
 			}
 			if job.Status.Succeeded <= 0 {
@@ -352,60 +415,55 @@ func collectCompletedJobSlots(js *jobset.JobSet, ownedJobs *childJobs, completio
 			}
 			isIndexed := job.Spec.CompletionMode != nil && *job.Spec.CompletionMode == batchv1.IndexedCompletion
 			if !isIndexed {
-				nonIndexedJobSucceeded[jslot] = max(nonIndexedJobSucceeded[jslot], min(int(job.Status.Succeeded), int(*completions)))
+				p.jobSucceeded = max(p.jobSucceeded, min(int(job.Status.Succeeded), int(*completions)))
 			} else if int(job.Status.Succeeded) >= int(*completions) {
-				for idx := range int(*completions) {
-					completedSlots[podSlot{replicatedJob: jslot.replicatedJob, jobIndex: jslot.jobIndex, completionIndex: idx}] = struct{}{}
-				}
+				p.complete = true
 			}
 		}
 	}
+	collect(ownedJobs.successful, true)
+	collect(ownedJobs.active, false)
 }
 
-func getJobSlot(obj metav1.Object, replicasByRJob map[string]int32) (jobSlot, bool) {
+func getJobSlot(obj metav1.Object, rjobs map[string]*jobset.ReplicatedJob) (jobSlot, bool) {
 	labels := obj.GetLabels()
 	rjobName := labels[jobset.ReplicatedJobNameKey]
 	if rjobName == "" {
 		return jobSlot{}, false
 	}
-	replicas, ok := replicasByRJob[rjobName]
-	if !ok || replicas <= 0 {
+	rjob := rjobs[rjobName]
+	if rjob == nil || rjob.Replicas <= 0 {
 		return jobSlot{}, false
 	}
 	jobIdx := 0
 	if rawJobIdx, ok := labels[jobset.JobIndexKey]; ok {
 		parsed, err := strconv.Atoi(rawJobIdx)
-		if err != nil || parsed < 0 || parsed >= int(replicas) {
+		if err != nil || parsed < 0 || parsed >= int(rjob.Replicas) {
 			return jobSlot{}, false
 		}
 		jobIdx = parsed
-	} else if replicas > 1 {
+	} else if rjob.Replicas > 1 {
 		return jobSlot{}, false
 	}
 	return jobSlot{replicatedJob: rjobName, jobIndex: jobIdx}, true
 }
 
-func getPodSlot(pod *corev1.Pod, completionsByRJob map[string]*int32, replicasByRJob map[string]int32) (podSlot, bool) {
-	jslot, ok := getJobSlot(pod, replicasByRJob)
-	if !ok {
-		return podSlot{}, false
-	}
-	completions := completionsByRJob[jslot.replicatedJob]
+func getCompletionIndex(pod *corev1.Pod, completions *int32) (int, bool) {
 	if completions == nil || *completions <= 0 {
-		return podSlot{}, false
+		return 0, false
 	}
 	rawCompIdx, ok := pod.Annotations[batchv1.JobCompletionIndexAnnotation]
 	if !ok {
-		return podSlot{}, false
+		return 0, false
 	}
 	compIdx, err := strconv.Atoi(rawCompIdx)
 	if err != nil || compIdx < 0 || compIdx >= int(*completions) {
-		return podSlot{}, false
+		return 0, false
 	}
-	return podSlot{replicatedJob: jslot.replicatedJob, jobIndex: jslot.jobIndex, completionIndex: compIdx}, true
+	return compIdx, true
 }
 
-func addCompletedIndexes(slots map[podSlot]struct{}, rjobName string, jobIdx int, completedIndexes string, completions int) {
+func addCompletedIndexes(indexes map[int]struct{}, completedIndexes string, completions int) {
 	if completedIndexes == "" || completions <= 0 {
 		return
 	}
@@ -420,7 +478,7 @@ func addCompletedIndexes(slots map[podSlot]struct{}, rjobName string, jobIdx int
 			if err != nil || idx < 0 || idx >= completions {
 				continue
 			}
-			slots[podSlot{replicatedJob: rjobName, jobIndex: jobIdx, completionIndex: idx}] = struct{}{}
+			indexes[idx] = struct{}{}
 			continue
 		}
 		start, err := strconv.Atoi(startStr)
@@ -438,7 +496,7 @@ func addCompletedIndexes(slots map[podSlot]struct{}, rjobName string, jobIdx int
 			end = completions - 1
 		}
 		for idx := start; idx <= end; idx++ {
-			slots[podSlot{replicatedJob: rjobName, jobIndex: jobIdx, completionIndex: idx}] = struct{}{}
+			indexes[idx] = struct{}{}
 		}
 	}
 }

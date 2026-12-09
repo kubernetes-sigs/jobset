@@ -358,7 +358,7 @@ var _ = ginkgo.Describe("JobSet with InPlaceRestart strategy", func() {
 			got.Status.CompletedIndexes = "0"
 			g.Expect(k8sClient.Status().Update(ctx, &got)).To(gomega.Succeed())
 		}, timeout, interval).Should(gomega.Succeed())
-		createPodForJob(job0, "test-js-rjob-0-0-dup-active", 0, 1)
+		dupActive := createPodForJob(job0, "test-js-rjob-0-0-dup-active", 0, 1)
 
 		gomega.Consistently(func(g gomega.Gomega) {
 			var got jobset.JobSet
@@ -366,7 +366,8 @@ var _ = ginkgo.Describe("JobSet with InPlaceRestart strategy", func() {
 			g.Expect(got.Status.CurrentInPlaceRestartAttempt).To(gomega.Equal(ptr.To[int32](0)))
 		}, time.Second, interval).Should(gomega.Succeed())
 
-		ginkgo.By("creating the remaining active Pod at index 2 and verifying the barrier lifts to 1 via Job CompletedIndexes")
+		ginkgo.By("patching the duplicate index 0 Pod to attempt 0, creating the remaining active Pod at index 2, and verifying the barrier lifts to 1 via Job CompletedIndexes")
+		patchPodAttempt(dupActive, 0)
 		createPodForJob(job0, "test-js-rjob-0-2-new", 2, 1)
 		waitForCurrentAttempt(js, 1)
 	})
