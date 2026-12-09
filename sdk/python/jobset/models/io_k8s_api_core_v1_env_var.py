@@ -27,8 +27,8 @@ class IoK8sApiCoreV1EnvVar(BaseModel):
     """
     EnvVar represents an environment variable present in a Container.
     """ # noqa: E501
-    name: StrictStr = Field(description="Name of the environment variable. May consist of any printable ASCII characters except '='.")
-    value: Optional[StrictStr] = Field(default=None, description="Variable references $(VAR_NAME) are expanded using the previously defined environment variables in the container and any service environment variables. If a variable cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. \"$$(VAR_NAME)\" will produce the string literal \"$(VAR_NAME)\". Escaped references will never be expanded, regardless of whether the variable exists or not. Defaults to \"\".")
+    name: StrictStr = Field(description="name is the name of the environment variable. May consist of any printable ASCII characters except '='.")
+    value: Optional[StrictStr] = Field(default=None, description="value is the value of the environment variable. Variable references $(VAR_NAME) are expanded using the previously defined environment variables in the container and any service environment variables. If a variable cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. \"$$(VAR_NAME)\" will produce the string literal \"$(VAR_NAME)\". Escaped references will never be expanded, regardless of whether the variable exists or not. Defaults to \"\".")
     value_from: Optional[IoK8sApiCoreV1EnvVarSource] = Field(default=None, alias="valueFrom")
     __properties: ClassVar[List[str]] = ["name", "value", "valueFrom"]
 

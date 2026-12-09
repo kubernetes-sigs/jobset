@@ -19,21 +19,21 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Any, ClassVar, Dict, List, Optional
-from jobset.models.io_k8s_api_scheduling_v1alpha3_workload_composite_pod_group_disruption_mode import IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupDisruptionMode
-from jobset.models.io_k8s_api_scheduling_v1alpha3_workload_composite_pod_group_scheduling_constraints import IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupSchedulingConstraints
-from jobset.models.io_k8s_api_scheduling_v1alpha3_workload_composite_pod_group_scheduling_policy import IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupSchedulingPolicy
+from jobset.models.io_k8s_api_scheduling_v1_workload_composite_pod_group_disruption_mode import IoK8sApiSchedulingV1WorkloadCompositePodGroupDisruptionMode
+from jobset.models.io_k8s_api_scheduling_v1_workload_composite_pod_group_scheduling_constraints import IoK8sApiSchedulingV1WorkloadCompositePodGroupSchedulingConstraints
+from jobset.models.io_k8s_api_scheduling_v1_workload_composite_pod_group_scheduling_policy import IoK8sApiSchedulingV1WorkloadCompositePodGroupSchedulingPolicy
 from jobset.models.jobset_v1alpha2_replicated_job_scheduling import JobsetV1alpha2ReplicatedJobScheduling
 from typing import Optional, Set
 from typing_extensions import Self
 
 class JobsetV1alpha2JobSetScheduling(BaseModel):
     """
-    JobSetScheduling defines the Workload-Aware Scheduling configuration for a JobSet. A JobSet must configure scheduling using exactly one of two mutually exclusive models, since composite Gang-of-Gangs PodGroup hierarchies linking a parent PodGroup to leaf PodGroups are not implemented in alpha:   - the top-level (composite) model: set schedulingPolicy,     schedulingConstraints, and/or disruptionMode to configure a single PodGroup     covering the whole JobSet, and leave replicatedJobs unset.   - the per-ReplicatedJob (composite) model: set replicatedJobs and leave     schedulingPolicy, schedulingConstraints, and disruptionMode unset at the top     level. Every ReplicatedJob must then be targeted by exactly one     replicatedJobs entry, since there is no top-level policy for an     untargeted ReplicatedJob to fall back to.  Sequenced startup (DependsOn or an InOrder StartupPolicy) creates Jobs sequentially, so a single top-level PodGroup could never reach its minCount. A JobSet using sequenced startup must therefore use the per-ReplicatedJob model; top-level scheduling (including the defaulted top-level gang) is rejected with sequenced startup.
+    JobSetScheduling defines the Workload-Aware Scheduling configuration for a JobSet. With the JobSetGangOfGangs feature gate disabled (alpha default), a JobSet must configure scheduling using exactly one of two mutually exclusive models:   - the top-level (composite) model: set schedulingPolicy,     schedulingConstraints, and/or disruptionMode to configure a single PodGroup     covering the whole JobSet, and leave replicatedJobs unset.   - the per-ReplicatedJob (composite) model: set replicatedJobs and leave     schedulingPolicy, schedulingConstraints, and disruptionMode unset at the top     level. Every ReplicatedJob must then be targeted by exactly one     replicatedJobs entry, since there is no top-level policy for an     untargeted ReplicatedJob to fall back to.  Sequenced startup (DependsOn or an InOrder StartupPolicy) creates Jobs sequentially, so a single top-level PodGroup could never reach its minCount. A JobSet using sequenced startup must therefore use the per-ReplicatedJob model; top-level scheduling (including the defaulted top-level gang) is rejected with sequenced startup.  With JobSetGangOfGangs enabled, every JobSet that sets spec.scheduling compiles into one CompositePodGroup tree: a root CompositePodGroup from the top-level fields, one CompositePodGroup per replicatedJobs entry plus one fallback group for ReplicatedJobs no entry targets, and leaf PodGroups beneath them. The two models may then be combined, and untargeted ReplicatedJobs are allowed. Because CEL cannot read feature gates, these gate-aware rules are enforced in the validating webhook (validateScheduling) rather than as type-level CEL rules.
     """ # noqa: E501
-    disruption_mode: Optional[IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupDisruptionMode] = Field(default=None, alias="disruptionMode")
-    replicated_jobs: Optional[List[JobsetV1alpha2ReplicatedJobScheduling]] = Field(default=None, description="replicatedJobs specifies per-ReplicatedJob composite-level scheduling overrides. Each entry targets one or more named ReplicatedJobs. Mutually exclusive with the top-level schedulingPolicy, schedulingConstraints, and disruptionMode fields: see the type-level comment. When set, every ReplicatedJob in the JobSet must be targeted by exactly one entry. The list is limited to a maximum of 8 entries, since each entry compiles into at least one PodGroupTemplate and the Workload API allows at most 8 templates.", alias="replicatedJobs")
-    scheduling_constraints: Optional[IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupSchedulingConstraints] = Field(default=None, alias="schedulingConstraints")
-    scheduling_policy: Optional[IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupSchedulingPolicy] = Field(default=None, alias="schedulingPolicy")
+    disruption_mode: Optional[IoK8sApiSchedulingV1WorkloadCompositePodGroupDisruptionMode] = Field(default=None, alias="disruptionMode")
+    replicated_jobs: Optional[List[JobsetV1alpha2ReplicatedJobScheduling]] = Field(default=None, description="replicatedJobs specifies per-ReplicatedJob composite-level scheduling overrides. Each entry targets one or more named ReplicatedJobs. With JobSetGangOfGangs disabled, mutually exclusive with the top-level schedulingPolicy, schedulingConstraints, and disruptionMode fields, and every ReplicatedJob in the JobSet must be targeted by exactly one entry: see the type-level comment. With JobSetGangOfGangs enabled, may be combined with the top-level fields, and untargeted ReplicatedJobs fall back to one shared group under the root. The list is limited to a maximum of 8 entries, since each entry compiles into at least one PodGroupTemplate and the Workload API allows at most 8 templates.", alias="replicatedJobs")
+    scheduling_constraints: Optional[IoK8sApiSchedulingV1WorkloadCompositePodGroupSchedulingConstraints] = Field(default=None, alias="schedulingConstraints")
+    scheduling_policy: Optional[IoK8sApiSchedulingV1WorkloadCompositePodGroupSchedulingPolicy] = Field(default=None, alias="schedulingPolicy")
     __properties: ClassVar[List[str]] = ["disruptionMode", "replicatedJobs", "schedulingConstraints", "schedulingPolicy"]
 
     model_config = ConfigDict(
@@ -103,10 +103,10 @@ class JobsetV1alpha2JobSetScheduling(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "disruptionMode": IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupDisruptionMode.from_dict(obj["disruptionMode"]) if obj.get("disruptionMode") is not None else None,
+            "disruptionMode": IoK8sApiSchedulingV1WorkloadCompositePodGroupDisruptionMode.from_dict(obj["disruptionMode"]) if obj.get("disruptionMode") is not None else None,
             "replicatedJobs": [JobsetV1alpha2ReplicatedJobScheduling.from_dict(_item) for _item in obj["replicatedJobs"]] if obj.get("replicatedJobs") is not None else None,
-            "schedulingConstraints": IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupSchedulingConstraints.from_dict(obj["schedulingConstraints"]) if obj.get("schedulingConstraints") is not None else None,
-            "schedulingPolicy": IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupSchedulingPolicy.from_dict(obj["schedulingPolicy"]) if obj.get("schedulingPolicy") is not None else None
+            "schedulingConstraints": IoK8sApiSchedulingV1WorkloadCompositePodGroupSchedulingConstraints.from_dict(obj["schedulingConstraints"]) if obj.get("schedulingConstraints") is not None else None,
+            "schedulingPolicy": IoK8sApiSchedulingV1WorkloadCompositePodGroupSchedulingPolicy.from_dict(obj["schedulingPolicy"]) if obj.get("schedulingPolicy") is not None else None
         })
         return _obj
 

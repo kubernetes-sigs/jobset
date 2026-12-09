@@ -30,6 +30,8 @@ import (
 	. "github.com/onsi/gomega"
 
 	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
+	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -56,6 +58,12 @@ var (
 	// a workaround for https://github.com/kubernetes-sigs/controller-runtime/issues/1571
 	ctx    context.Context
 	cancel context.CancelFunc
+
+	// compositePodGroupAPIServed reports whether the envtest apiserver serves the
+	// scheduling.k8s.io/v1beta1 CompositePodGroup API that gang-of-gangs needs
+	// (Kubernetes 1.38+). setup-envtest falls back to the previous minor release
+	// while k8s.io/api is pinned to a pre-release, so it may be absent.
+	compositePodGroupAPIServed bool
 )
 
 func TestAPIs(t *testing.T) {
@@ -72,9 +80,9 @@ var _ = BeforeSuite(func() {
 	By("bootstrapping test environment")
 	apiServer := &envtest.APIServer{}
 	apiServer.Configure().
-		Append("feature-gates", "GenericWorkload=true,TopologyAwareWorkloadScheduling=true,DRAWorkloadResourceClaims=true,WorkloadWithJob=true").
-		// Enable both API versions for parity with hack/kind-config-scheduling.yaml.
-		// JobSet's controller and these tests use the v1alpha3 client.
+		Append("feature-gates", "GenericWorkload=true,TopologyAwareWorkloadScheduling=true,DRAWorkloadResourceClaims=true,WorkloadWithJob=true,CompositePodGroup=true").
+		// The controller uses the v1beta1 client (Workload, PodGroup, and on 1.38+
+		// CompositePodGroup); some of these tests read Workloads through v1alpha3.
 		Append("runtime-config", "scheduling.k8s.io/v1alpha3=true,scheduling.k8s.io/v1beta1=true")
 
 	testEnv = &envtest.Environment{
@@ -97,6 +105,9 @@ var _ = BeforeSuite(func() {
 	err = schedulingv1alpha3.AddToScheme(scheme.Scheme)
 	Expect(err).NotTo(HaveOccurred())
 
+	err = schedulingv1beta1.AddToScheme(scheme.Scheme)
+	Expect(err).NotTo(HaveOccurred())
+
 	//+kubebuilder:scaffold:scheme
 
 	k8sClient, err = client.New(cfg, client.Options{Scheme: scheme.Scheme})
@@ -106,11 +117,22 @@ var _ = BeforeSuite(func() {
 	// Scheduling watches are registered during SetupWithManager, not when
 	// the feature gate is changed later by an individual spec.
 	features.SetFeatureGateDuringTest(GinkgoTB(), features.JobSetWorkloadAwareSchedulingAPI, true)
+	// Enable gang-of-gangs so the CompositePodGroup watch is registered during
+	// SetupWithManager below.
+	features.SetFeatureGateDuringTest(GinkgoTB(), features.JobSetGangOfGangs, true)
 
 	k8sManager, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme: scheme.Scheme,
 	})
 	Expect(err).ToNot(HaveOccurred())
+
+	_, err = k8sManager.GetRESTMapper().RESTMapping(
+		schedulingv1beta1.SchemeGroupVersion.WithKind("CompositePodGroup").GroupKind(),
+		schedulingv1beta1.SchemeGroupVersion.Version)
+	if err != nil && !apimeta.IsNoMatchError(err) {
+		Expect(err).NotTo(HaveOccurred())
+	}
+	compositePodGroupAPIServed = err == nil
 
 	// Set up JobSet reconciler and indexes.
 	jobSetReconciler := controllers.NewJobSetReconciler(k8sManager.GetClient(), k8sManager.GetScheme(), k8sManager.GetEventRecorder("jobset"))

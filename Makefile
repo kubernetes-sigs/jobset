@@ -441,7 +441,7 @@ test-e2e-kind-customconfigs: test-e2e-kind
 # WAS targets build a Kind node image from a pinned Kubernetes release
 # with the scheduling.k8s.io APIs.
 WAS_KIND_CLUSTER_NAME ?= was-test
-WAS_K8S_VERSION ?= v1.37.0
+WAS_K8S_VERSION ?= v1.38.0-beta.0
 WAS_NODE_IMAGE ?= jobset/kind-node:$(WAS_K8S_VERSION)
 
 .PHONY: kind-scheduling-image-build

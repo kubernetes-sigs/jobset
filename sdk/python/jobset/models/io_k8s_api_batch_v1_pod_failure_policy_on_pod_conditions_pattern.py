@@ -26,8 +26,8 @@ class IoK8sApiBatchV1PodFailurePolicyOnPodConditionsPattern(BaseModel):
     """
     PodFailurePolicyOnPodConditionsPattern describes a pattern for matching an actual pod condition type.
     """ # noqa: E501
-    status: Optional[StrictStr] = Field(default=None, description="Specifies the required Pod condition status. To match a pod condition it is required that the specified status equals the pod condition status. Defaults to True.")
-    type: StrictStr = Field(description="Specifies the required Pod condition type. To match a pod condition it is required that specified type equals the pod condition type.")
+    status: Optional[StrictStr] = Field(default=None, description="status specifies the required Pod condition status. To match a pod condition it is required that the specified status equals the pod condition status. Defaults to True.")
+    type: StrictStr = Field(description="type specifies the required Pod condition type. To match a pod condition it is required that specified type equals the pod condition type.")
     __properties: ClassVar[List[str]] = ["status", "type"]
 
     model_config = ConfigDict(

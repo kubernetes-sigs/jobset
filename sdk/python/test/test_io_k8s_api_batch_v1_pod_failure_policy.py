@@ -53,21 +53,6 @@ class TestIoK8sApiBatchV1PodFailurePolicy(unittest.TestCase):
             )
         else:
             return IoK8sApiBatchV1PodFailurePolicy(
-                rules = [
-                    jobset.models.io/k8s/api/batch/v1/pod_failure_policy_rule.io.k8s.api.batch.v1.PodFailurePolicyRule(
-                        action = '', 
-                        on_exit_codes = jobset.models.io/k8s/api/batch/v1/pod_failure_policy_on_exit_codes_requirement.io.k8s.api.batch.v1.PodFailurePolicyOnExitCodesRequirement(
-                            container_name = '', 
-                            operator = '', 
-                            values = [
-                                56
-                                ], ), 
-                        on_pod_conditions = [
-                            jobset.models.io/k8s/api/batch/v1/pod_failure_policy_on_pod_conditions_pattern.io.k8s.api.batch.v1.PodFailurePolicyOnPodConditionsPattern(
-                                status = '', 
-                                type = '', )
-                            ], )
-                    ],
         )
         """
 

@@ -17,18 +17,17 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from typing import Any, ClassVar, Dict, List, Optional
 from typing import Optional, Set
 from typing_extensions import Self
 
-class IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode(BaseModel):
+class IoK8sApiSchedulingV1WorkloadPodGroupGangSchedulingPolicy(BaseModel):
     """
-    WorkloadPodGroupDisruptionMode defines how individual pods within a group can be disrupted. Exactly one mode must be set.
+    WorkloadPodGroupGangSchedulingPolicy defines the parameters for gang (all-or-nothing) scheduling.
     """ # noqa: E501
-    all: Optional[Dict[str, Any]] = Field(default=None, description="WorkloadPodGroupAllDisruptionMode indicates that all pods in the group must be disrupted together.")
-    single: Optional[Dict[str, Any]] = Field(default=None, description="WorkloadPodGroupSingleDisruptionMode indicates that individual pods can be disrupted independently.")
-    __properties: ClassVar[List[str]] = ["all", "single"]
+    min_count: Optional[StrictInt] = Field(default=None, description="minCount is the minimum number of pods that must be scheduled at the same time for the scheduler to admit the entire group. This field is optional. If it is not specified, the controller should inject a context-specific sane default (e.g., parallelism for a Job). If set, it must be a positive integer.", alias="minCount")
+    __properties: ClassVar[List[str]] = ["minCount"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -48,7 +47,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode(BaseModel):
 
     @classmethod
     def from_json(cls, json_str: str) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode from a JSON string"""
+        """Create an instance of IoK8sApiSchedulingV1WorkloadPodGroupGangSchedulingPolicy from a JSON string"""
         return cls.from_dict(json.loads(json_str))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -73,7 +72,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode(BaseModel):
 
     @classmethod
     def from_dict(cls, obj: Optional[Dict[str, Any]]) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode from a dict"""
+        """Create an instance of IoK8sApiSchedulingV1WorkloadPodGroupGangSchedulingPolicy from a dict"""
         if obj is None:
             return None
 
@@ -81,8 +80,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "all": obj.get("all"),
-            "single": obj.get("single")
+            "minCount": obj.get("minCount")
         })
         return _obj
 

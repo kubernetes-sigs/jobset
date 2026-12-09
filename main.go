@@ -120,6 +120,10 @@ func main() {
 		setupLog.Error(err, "Unable to set flag gates for known features")
 		os.Exit(1)
 	}
+	if err := features.ValidateFeatureGates(); err != nil {
+		setupLog.Error(err, "Invalid feature gate configuration")
+		os.Exit(1)
+	}
 
 	kubeConfig.QPS = *cfg.ClientConnection.QPS
 	kubeConfig.Burst = int(*cfg.ClientConnection.Burst)

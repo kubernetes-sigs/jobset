@@ -42,6 +42,7 @@ type JobSetInterface interface {
 	// Add a +genclient:noStatus comment above the type to avoid generating UpdateStatus().
 	UpdateStatus(ctx context.Context, jobSet *jobsetv1alpha2.JobSet, opts v1.UpdateOptions) (*jobsetv1alpha2.JobSet, error)
 	Delete(ctx context.Context, name string, opts v1.DeleteOptions) error
+	DeleteWithResult(ctx context.Context, name string, opts v1.DeleteOptions) (v1.APIResult, error)
 	DeleteCollection(ctx context.Context, opts v1.DeleteOptions, listOpts v1.ListOptions) error
 	Get(ctx context.Context, name string, opts v1.GetOptions) (*jobsetv1alpha2.JobSet, error)
 	List(ctx context.Context, opts v1.ListOptions) (*jobsetv1alpha2.JobSetList, error)
