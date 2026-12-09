@@ -16,6 +16,8 @@ package main
 import (
 	"context"
 	"net/http"
+	"os/exec"
+	"syscall"
 	"testing"
 	"time"
 
@@ -362,6 +364,57 @@ func TestReconcile(t *testing.T) {
 				default:
 					// Success
 				}
+			}
+		})
+	}
+}
+
+func TestExecuteWorkerCommandExitCode(t *testing.T) {
+	testCases := []struct {
+		name         string
+		command      string
+		wantExitCode int
+	}{
+		{
+			name:         "worker succeeds",
+			command:      "exit 0",
+			wantExitCode: 0,
+		},
+		{
+			name:         "worker exits with a non-zero exit code",
+			command:      "exit 3",
+			wantExitCode: 3,
+		},
+		{
+			name:         "worker is killed by SIGKILL",
+			command:      "kill -KILL $$",
+			wantExitCode: 128 + int(syscall.SIGKILL),
+		},
+		{
+			name:         "worker is killed by SIGSEGV",
+			command:      "kill -SEGV $$",
+			wantExitCode: 128 + int(syscall.SIGSEGV),
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotExitCode *int
+			agent := &InPlaceRestartAgent{
+				WorkerCommand: tc.command,
+				Exit: func(code int) {
+					gotExitCode = &code
+				},
+				StartWorker: func(ctx context.Context, command string) error {
+					return exec.CommandContext(ctx, "sh", "-c", command).Run()
+				},
+			}
+			agent.executeWorkerCommand(context.Background())
+			if gotExitCode == nil {
+				t.Fatalf("expected exit code %d, but the agent did not exit", tc.wantExitCode)
+			}
+			if *gotExitCode != tc.wantExitCode {
+				t.Errorf("expected exit code %d, got %d", tc.wantExitCode, *gotExitCode)
 			}
 		})
 	}
