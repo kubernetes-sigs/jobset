@@ -15,17 +15,21 @@ package controllers
 
 import (
 	"context"
+	"io"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	utilfeature "k8s.io/apiserver/pkg/util/feature"
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
 	"sigs.k8s.io/jobset/pkg/constants"
@@ -995,6 +999,55 @@ func TestApplyFailurePolicyRuleAction(t *testing.T) {
 			if diff := cmp.Diff(tc.expectedJobSetStatus, jobSetCopy.Status, opts...); diff != "" {
 				t.Errorf("unexpected JobSetStatus value after applying failure policy rule action (+got/-want): %s", diff)
 			}
+		})
+	}
+}
+
+func TestExecuteFailurePolicyReturnsActionError(t *testing.T) {
+	failedJob := jobWithFailedCondition("failed-job", time.Now())
+	failedJob.Labels = map[string]string{
+		jobset.ReplicatedJobNameKey: "rjob",
+		jobset.JobIndexKey:          "0",
+	}
+
+	testCases := []struct {
+		name    string
+		action  jobset.FailurePolicyAction
+		wantErr string
+	}{
+		{
+			name:    "RestartJob action with the RestartJob feature gate disabled",
+			action:  jobset.RestartJob,
+			wantErr: "feature gate RestartJob is disabled",
+		},
+		{
+			name:    "RestartJobAndIgnoreMaxRestarts action with the RestartJob feature gate disabled",
+			action:  jobset.RestartJobAndIgnoreMaxRestarts,
+			wantErr: "feature gate RestartJob is disabled",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			features.SetFeatureGateDuringTest(t, features.RestartJob, false)
+			js := testutils.MakeJobSet("test-js", "default").
+				ReplicatedJob(testutils.MakeReplicatedJob("rjob").Replicas(1).Obj()).
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts: 1,
+					Rules:       []jobset.FailurePolicyRule{{Name: "rule", Action: tc.action}},
+				}).
+				Obj()
+			ownedJobs := &childJobs{failed: []*batchv1.Job{failedJob}}
+			// zapr reports malformed key/value arguments with DPanic, which panics
+			// in development mode (the manager default, see main.go). Use that
+			// mode so a malformed log call fails this test.
+			ctx := ctrl.LoggerInto(context.Background(), zap.New(zap.UseDevMode(true), zap.WriteTo(io.Discard)))
+
+			var err error
+			require.NotPanics(t, func() {
+				err = executeFailurePolicy(ctx, js, ownedJobs, &statusUpdateOpts{})
+			})
+			assert.ErrorContains(t, err, tc.wantErr)
 		})
 	}
 }
