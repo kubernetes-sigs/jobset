@@ -405,6 +405,15 @@ func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, oldJs, newJs *jobset
 						if newRJob.Template.Spec.Parallelism != nil && newRJob.Template.Spec.Completions != nil && *newRJob.Template.Spec.Parallelism != *newRJob.Template.Spec.Completions {
 							errs = append(errs, field.Invalid(rJobPath.Child("completions"), *newRJob.Template.Spec.Completions, "completions must be equal to parallelism for Elastic Indexed Jobs"))
 						}
+						// Scaling up completions adds digits to the pod index in the generated
+						// pod names and hostnames, so re-check the length limit create enforces.
+						// Scale-down is left alone: it never lengthens names, and a JobSet admitted
+						// before this check with overlong names must still be able to shrink.
+						completionsIncreased := newRJob.Template.Spec.Completions != nil &&
+							(oldRJob.Template.Spec.Completions == nil || *newRJob.Template.Spec.Completions > *oldRJob.Template.Spec.Completions)
+						if completionsIncreased {
+							errs = append(errs, validatePodNames(newJs.Name, newRJob, field.NewPath("spec", "replicatedJobs").Index(index))...)
+						}
 						// Scaling the coordinator's ReplicatedJob must keep the pod that spec.coordinator points at, as the create path requires.
 						if completionsChanged && newJs.Spec.Coordinator != nil && newJs.Spec.Coordinator.ReplicatedJob == newRJob.Name {
 							if err := validateCoordinator(newJs); err != nil {
@@ -808,6 +817,28 @@ func getJobSetNameForValidation(js *jobset.JobSet) string {
 		return names.SimpleNameGenerator.GenerateName(js.GenerateName)
 	}
 	return ""
+}
+
+// validatePodNames applies the create-time pod name check to an elastic
+// completions update.
+func validatePodNames(jobSetName string, rJob *jobset.ReplicatedJob, fieldPath *field.Path) field.ErrorList {
+	isIndexedJob := rJob.Template.Spec.CompletionMode != nil && *rJob.Template.Spec.CompletionMode == batchv1.IndexedCompletion
+	if !isIndexedJob || rJob.Template.Spec.Completions == nil {
+		return nil
+	}
+	var allErrs field.ErrorList
+	longestJobName := placement.GenJobName(jobSetName, rJob.Name, int(rJob.Replicas-1))
+	maxJobIndex := strconv.Itoa(int(rJob.Replicas - 1))
+	maxPodIndex := strconv.Itoa(int(*rJob.Template.Spec.Completions - 1))
+	// Add 5 char suffix to the deterministic part of the pod name to validate the full pod name is compliant.
+	longestPodName := placement.GenPodName(jobSetName, rJob.Name, maxJobIndex, maxPodIndex) + "-abcde"
+	for _, errMessage := range validation.IsDNS1035Label(longestPodName) {
+		if strings.Contains(errMessage, dns1035MaxLengthExceededErrorMsg) {
+			errMessage = podNameTooLongErrorMsg
+		}
+		allErrs = append(allErrs, field.Invalid(fieldPath.Child("name"), longestJobName, errMessage))
+	}
+	return allErrs
 }
 
 // toFieldErrorList converts a slice of errors (which may contain a mix of
