@@ -440,8 +440,9 @@ func (r *InPlaceRestartAgent) executeWorkerCommand(ctx context.Context) {
 	if err := r.StartWorker(ctx, r.WorkerCommand); err != nil {
 		log.Error(err, "worker command failed")
 		if exitErr, ok := err.(*exec.ExitError); ok {
-			log.Info("exiting agent with same exit code of the worker command", "exitCode", exitErr.ExitCode())
-			r.Exit(exitErr.ExitCode())
+			exitCode := workerExitCode(exitErr)
+			log.Info("exiting agent with same exit code of the worker command", "exitCode", exitCode)
+			r.Exit(exitCode)
 			return
 		}
 		log.Info("worker command failed with unknown error. Exiting agent with exit code 1", "exitCode", 1)
@@ -451,6 +452,18 @@ func (r *InPlaceRestartAgent) executeWorkerCommand(ctx context.Context) {
 
 	log.Info("worker command finished successfully. Exiting agent with exit code 0", "exitCode", 0)
 	r.Exit(0)
+}
+
+// workerExitCode returns the exit code the agent should exit with to mirror the worker command.
+// If the worker was terminated by a signal, ExitCode() returns -1, which os.Exit turns into 255.
+// In that case, follow the shell and container runtime convention of 128 + signal number
+// (e.g., 137 for SIGKILL), so that exit code based rules (e.g., Pod failure policy or container
+// restart policy rules) see the same exit code as if the worker was the container's main process.
+func workerExitCode(exitErr *exec.ExitError) int {
+	if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		return 128 + int(status.Signal())
+	}
+	return exitErr.ExitCode()
 }
 
 // shouldBypassBarrier checks if the in-place restart logic should be bypassed
