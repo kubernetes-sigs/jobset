@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -410,12 +412,8 @@ func TestExecuteWorkerCommandExitCode(t *testing.T) {
 				},
 			}
 			agent.executeWorkerCommand(context.Background())
-			if gotExitCode == nil {
-				t.Fatalf("expected exit code %d, but the agent did not exit", tc.wantExitCode)
-			}
-			if *gotExitCode != tc.wantExitCode {
-				t.Errorf("expected exit code %d, got %d", tc.wantExitCode, *gotExitCode)
-			}
+			require.NotNil(t, gotExitCode, "expected exit code %d, but the agent did not exit", tc.wantExitCode)
+			assert.Equal(t, tc.wantExitCode, *gotExitCode)
 		})
 	}
 }
