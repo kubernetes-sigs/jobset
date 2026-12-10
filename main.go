@@ -140,6 +140,14 @@ func main() {
 		options.LeaderElection = *cfg.LeaderElection.LeaderElect
 	}
 
+	// Release the leader election Lease when the manager stops so a successor
+	// can take over immediately instead of waiting for the Lease to expire.
+	// This is only safe because the process exits as soon as the manager
+	// returns.
+	if options.LeaderElection {
+		options.LeaderElectionReleaseOnCancel = true
+	}
+
 	if flagsSet["kube-api-qps"] {
 		kubeConfig.QPS = float32(qps)
 	} else {
