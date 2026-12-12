@@ -367,6 +367,10 @@ func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, oldJs, newJs *jobset
 		oldJobsMap[rjob.Name] = rjob
 	}
 
+	// Set when ElasticJobSet resizes the coordinator's ReplicatedJob, which can
+	// leave spec.coordinator.podIndex out of range.
+	coordinatorRJobResized := false
+
 	// Elastic JobSet Validation
 	if features.Enabled(features.ElasticJobSet) {
 		// Check if the JobSet is in a terminal state (Completed or Failed)
@@ -407,9 +411,7 @@ func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, oldJs, newJs *jobset
 						}
 						// Scaling the coordinator's ReplicatedJob must keep the pod that spec.coordinator points at, as the create path requires.
 						if completionsChanged && newJs.Spec.Coordinator != nil && newJs.Spec.Coordinator.ReplicatedJob == newRJob.Name {
-							if err := validateCoordinator(newJs); err != nil {
-								errs = append(errs, field.Invalid(field.NewPath("spec", "coordinator"), *newJs.Spec.Coordinator, err.Error()))
-							}
+							coordinatorRJobResized = true
 						}
 					}
 				}
@@ -476,6 +478,29 @@ func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, oldJs, newJs *jobset
 		!ptr.Equal(newJs.Spec.ActiveDeadlineSeconds, oldJs.Spec.ActiveDeadlineSeconds) &&
 		newJs.Spec.ActiveDeadlineSeconds != nil {
 		errs = append(errs, field.Invalid(field.NewPath("spec", "activeDeadlineSeconds"), *newJs.Spec.ActiveDeadlineSeconds, "cannot be set when JobSetActiveDeadlineSeconds feature gate is disabled"))
+	}
+
+	// spec.coordinator is mutable, so re-check the invariants enforced at create
+	// time whenever it changes, or when its ReplicatedJob was resized. Otherwise
+	// an update can point it at a missing ReplicatedJob or index, or produce a
+	// coordinator label value that makes every subsequent child Job creation fail.
+	// Both cases are checked here so each problem is reported once.
+	if newJs.Spec.Coordinator != nil {
+		coordinatorChanged := !reflect.DeepEqual(newJs.Spec.Coordinator, oldJs.Spec.Coordinator)
+		coordinatorPath := field.NewPath("spec", "coordinator")
+		if coordinatorChanged || coordinatorRJobResized {
+			if err := validateCoordinator(newJs); err != nil {
+				errs = append(errs, field.Invalid(coordinatorPath, *newJs.Spec.Coordinator, err.Error()))
+			}
+		}
+		// The label value only depends on the coordinator and the JobSet name,
+		// and the name is immutable, so it can only become invalid when the
+		// coordinator itself changes.
+		if coordinatorChanged {
+			if err := validateCoordinatorLabelValue(newJs, getJobSetNameForValidation(newJs)); err != nil {
+				errs = append(errs, field.Invalid(coordinatorPath, *newJs.Spec.Coordinator, err.Error()))
+			}
+		}
 	}
 
 	// Note that SuccessPolicy and FailurePolicy are made immutable via CEL.

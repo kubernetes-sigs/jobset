@@ -4457,6 +4457,22 @@ func TestValidateUpdateContainerResources(t *testing.T) {
 	}
 }
 
+// elasticCoordinatorReplicatedJobs returns an Indexed ReplicatedJob named
+// "workers" with the given parallelism and completions.
+func elasticCoordinatorReplicatedJobs(completions int32) []jobset.ReplicatedJob {
+	return []jobset.ReplicatedJob{{
+		Name:     "workers",
+		Replicas: 1,
+		Template: batchv1.JobTemplateSpec{
+			Spec: batchv1.JobSpec{
+				CompletionMode: ptr.To(batchv1.IndexedCompletion),
+				Parallelism:    ptr.To(completions),
+				Completions:    ptr.To(completions),
+			},
+		},
+	}}
+}
+
 func TestValidateUpdate(t *testing.T) {
 	validObjectMeta := metav1.ObjectMeta{
 		Name: "js",
@@ -4507,6 +4523,34 @@ func TestValidateUpdate(t *testing.T) {
 			},
 		}
 	}
+	// A ReplicatedJob name that fits every generated Job and Pod name, but makes
+	// the coordinator label value exceed 63 characters with coordinatorNetwork.
+	longCoordinatorRJobName := strings.Repeat("w", 28)
+	coordinatorNetwork := &jobset.Network{Subdomain: strings.Repeat("s", 30)}
+	coordinatorReplicatedJobs := []jobset.ReplicatedJob{
+		{
+			Name:     "leader",
+			Replicas: 2,
+			Template: batchv1.JobTemplateSpec{
+				Spec: batchv1.JobSpec{
+					CompletionMode: ptr.To(batchv1.IndexedCompletion),
+					Parallelism:    ptr.To[int32](2),
+					Completions:    ptr.To[int32](2),
+				},
+			},
+		},
+		{
+			Name:     longCoordinatorRJobName,
+			Replicas: 1,
+			Template: batchv1.JobTemplateSpec{
+				Spec: batchv1.JobSpec{
+					CompletionMode: ptr.To(batchv1.IndexedCompletion),
+					Parallelism:    ptr.To[int32](1),
+					Completions:    ptr.To[int32](1),
+				},
+			},
+		},
+	}
 	testCases := []struct {
 		name                            string
 		oldJs                           *jobset.JobSet
@@ -4530,6 +4574,95 @@ func TestValidateUpdate(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					Suspend:        ptr.To(true),
 					ReplicatedJobs: validReplicatedJobs,
+				},
+			},
+		},
+		{
+			name: "coordinator updated to a valid pod",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "leader", JobIndex: 0, PodIndex: 0},
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "leader", JobIndex: 1, PodIndex: 1},
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+		},
+		{
+			name: "coordinator updated to a replicated job that does not exist",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "leader", JobIndex: 0, PodIndex: 0},
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "fake-rjob", JobIndex: 0, PodIndex: 0},
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			want: errors.Join(fmt.Errorf("spec.coordinator: Invalid value: coordinator replicatedJob fake-rjob does not exist")),
+		},
+		{
+			name: "coordinator set on update with an out of range pod index",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "leader", JobIndex: 0, PodIndex: 2},
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			want: errors.Join(fmt.Errorf("spec.coordinator: Invalid value: coordinator pod index 2 is invalid for replicatedJob leader job index 0")),
+		},
+		{
+			name: "coordinator updated to a label value that is too long",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "leader", JobIndex: 0, PodIndex: 0},
+					Network:        coordinatorNetwork,
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: longCoordinatorRJobName, JobIndex: 0, PodIndex: 0},
+					Network:        coordinatorNetwork,
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			want: errors.Join(fmt.Errorf("spec.coordinator: Invalid value: must be no more than 63 bytes")),
+		},
+		{
+			name: "unchanged coordinator is not re-validated",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "fake-rjob"},
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "js", Labels: map[string]string{"hello": "world"}},
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "fake-rjob"},
+					ReplicatedJobs: coordinatorReplicatedJobs,
 				},
 			},
 		},
@@ -6378,4 +6511,33 @@ func TestValidateExclusivePlacementWithScheduling(t *testing.T) {
 			assert.Equal(t, tc.want, validateExclusivePlacementWithScheduling(js))
 		})
 	}
+}
+
+// The coordinator is validated from one place on update, so an update that both
+// moves the coordinator and resizes its ReplicatedJob reports the problem once.
+func TestValidateUpdateCoordinatorErrorReportedOnce(t *testing.T) {
+	features.SetFeatureGateDuringTest(t, features.ElasticJobSet, true)
+	validObjectMeta := metav1.ObjectMeta{Name: "js", Namespace: "default"}
+	oldJs := &jobset.JobSet{
+		ObjectMeta: validObjectMeta,
+		Spec: jobset.JobSetSpec{
+			Coordinator:    &jobset.Coordinator{ReplicatedJob: "workers", JobIndex: 0, PodIndex: 1},
+			ReplicatedJobs: elasticCoordinatorReplicatedJobs(4),
+		},
+	}
+	newJs := &jobset.JobSet{
+		ObjectMeta: validObjectMeta,
+		Spec: jobset.JobSetSpec{
+			Coordinator:    &jobset.Coordinator{ReplicatedJob: "workers", JobIndex: 0, PodIndex: 3},
+			ReplicatedJobs: elasticCoordinatorReplicatedJobs(2),
+		},
+	}
+	webhook := &jobSetWebhook{client: fake.NewFakeClient()}
+	_, err := webhook.ValidateUpdate(context.TODO(), oldJs, newJs)
+	var statusErr *apierrors.StatusError
+	require.ErrorAs(t, err, &statusErr)
+	causes := statusErr.ErrStatus.Details.Causes
+	require.Len(t, causes, 1, "causes: %v", causes)
+	assert.Equal(t, "spec.coordinator", causes[0].Field)
+	assert.Contains(t, causes[0].Message, "coordinator pod index 3 is invalid for replicatedJob workers job index 0")
 }
