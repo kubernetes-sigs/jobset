@@ -415,8 +415,11 @@ func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, oldJs, newJs *jobset
 						}
 						// ValidateCreate bounds replicas * parallelism to int32, and the
 						// represented pod counts derived from it rely on that, so scaling up
-						// must not break it for an already admitted JobSet.
+						// must not break it for an already admitted JobSet. Replicas is
+						// immutable, so only reject a parallelism increase: a JobSet that is
+						// already over the limit can still be scaled down.
 						if parallelismChanged && newRJob.Template.Spec.Parallelism != nil &&
+							*newRJob.Template.Spec.Parallelism > ptr.Deref(oldRJob.Template.Spec.Parallelism, 1) &&
 							int64(*newRJob.Template.Spec.Parallelism)*int64(newRJob.Replicas) > math.MaxInt32 {
 							errs = append(errs, field.Invalid(rJobPath.Child("parallelism"), *newRJob.Template.Spec.Parallelism, fmt.Sprintf("the product of replicas and parallelism must not exceed %d for replicatedJob '%s'", math.MaxInt32, newRJob.Name)))
 						}

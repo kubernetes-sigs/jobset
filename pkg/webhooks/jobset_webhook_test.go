@@ -5762,6 +5762,46 @@ func TestValidateUpdate(t *testing.T) {
 			enableElasticJobSet: true,
 		},
 		{
+			name: "valid partial scale down of a ReplicatedJob that is already over MaxInt32",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 30000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](100000),
+									Completions:    ptr.To[int32](100000),
+								},
+							},
+						},
+					},
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 30000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](90000),
+									Completions:    ptr.To[int32](90000),
+								},
+							},
+						},
+					},
+				},
+			},
+			enableElasticJobSet: true,
+		},
+		{
 			name:                "valid scaling of completions that keeps the coordinator pod",
 			oldJs:               elasticCoordinatorJobSet(4, 1),
 			js:                  elasticCoordinatorJobSet(2, 1),
@@ -6745,7 +6785,7 @@ func TestValidateUpdateTopLevelGangPodCount(t *testing.T) {
 					if strings.Contains(cause.Message, podCountMsg) {
 						got++
 					} else {
-						t.Errorf("unexpected cause: %s: %s", cause.Field, cause.Message)
+						assert.Failf(t, "unexpected cause", "%s: %s", cause.Field, cause.Message)
 					}
 				}
 			}
