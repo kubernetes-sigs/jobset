@@ -434,7 +434,15 @@ func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, oldJs, newJs *jobset
 		// spec.scheduling is immutable, so the JobSet must be scaled back up
 		// (or not scaled down further) instead.
 		errs = append(errs, validateSchedulingGangMinCounts(newJs)...)
-		errs = append(errs, validateTopLevelGangPodCount(newJs)...)
+		// Likewise, scaling up must keep the top-level gang pod count within
+		// int32. Only reject updates that grow the total, so a JobSet that is
+		// already over the limit can still be suspended or scaled down. When
+		// spec.scheduling itself changes, validateScheduling below runs the
+		// full check, so skip it here to report the problem once.
+		if reflect.DeepEqual(newJs.Spec.Scheduling, oldJs.Spec.Scheduling) &&
+			topLevelGangPodCount(newJs) > topLevelGangPodCount(oldJs) {
+			errs = append(errs, validateTopLevelGangPodCount(newJs)...)
+		}
 	}
 
 	// Allow pod template to be mutated for suspended JobSets, or JobSets getting suspended.
@@ -1022,11 +1030,7 @@ func validateTopLevelGangPodCount(js *jobset.JobSet) field.ErrorList {
 	if !controllers.UseTopLevelGang(js.Spec.Scheduling) {
 		return nil
 	}
-	var total int64
-	for i := range js.Spec.ReplicatedJobs {
-		total += int64(jobsetutil.JobParallelism(&js.Spec.ReplicatedJobs[i])) * int64(js.Spec.ReplicatedJobs[i].Replicas)
-	}
-	if total > math.MaxInt32 {
+	if total := topLevelGangPodCount(js); total > math.MaxInt32 {
 		return field.ErrorList{field.Invalid(
 			field.NewPath("spec", "replicatedJobs"),
 			total,
@@ -1034,6 +1038,16 @@ func validateTopLevelGangPodCount(js *jobset.JobSet) field.ErrorList {
 		)}
 	}
 	return nil
+}
+
+// topLevelGangPodCount returns the total pod count represented by all
+// ReplicatedJobs, as int64 so it cannot overflow.
+func topLevelGangPodCount(js *jobset.JobSet) int64 {
+	var total int64
+	for i := range js.Spec.ReplicatedJobs {
+		total += int64(jobsetutil.JobParallelism(&js.Spec.ReplicatedJobs[i])) * int64(js.Spec.ReplicatedJobs[i].Replicas)
+	}
+	return total
 }
 
 // validateSchedulingGangMinCounts checks that an individual Job policy's
