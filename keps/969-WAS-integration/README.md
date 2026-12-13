@@ -1009,12 +1009,12 @@ unset so the controller can keep computing and patching it automatically; settin
 Changes to generated template fields other than `Gang.minCount` are handled as immutable
 resource changes.
 
-With `JobSetGangOfGangs` on, two upstream limits apply on top of this:
+With `JobSetGangOfGangs` on:
 
-- Leaf `PodGroup` `minCount` stays mutable and is patched in place as above. A
-  `CompositePodGroup`'s `minGroupCount` cannot be changed after creation upstream yet, so a
-  scaling change that alters a defaulted `minGroupCount` deletes and recreates the Workload and
-  tree. This is revisited when upstream makes `minGroupCount` mutable.
+- Leaf `PodGroup` `minCount` and `CompositePodGroup` `minGroupCount` are both mutable in
+  Kubernetes 1.38 (kubernetes/kubernetes#141023). A scaling change that alters a defaulted
+  `minGroupCount` is patched in place on the Workload and the `CompositePodGroup`, the same way
+  as `minCount` above. An explicit `minGroupCount` is used as given and is never patched.
 - `PodGroupTemplates` and `CompositePodGroupTemplates` cannot be added to or removed from a
   Workload after creation. Changing the number of Job replicas of a ReplicatedJob that uses `job`
   (one template per replica) therefore also recreates the Workload and tree.
@@ -1039,7 +1039,11 @@ and LeaderWorkerSet the same way. It is delivered as two separate integrations:
    this KEP, tracked in kubernetes-sigs/jobset#1381.
 2. **CompositePodGroup delegation.** The parent compiles a CompositePodGroup tree and JobSet
    creates the runtime objects beneath the parent's `CompositePodGroup`. This requires
-   `JobSetGangOfGangs` and is designed after PodGroup delegation, on the same contract.
+   `JobSetGangOfGangs` and uses the same contract.
+
+The order of the two is under discussion: kubernetes-sigs/jobset#1381 proposes skipping
+PodGroup delegation and going straight to CompositePodGroup delegation. This will be settled at
+WG Workload Aware Scheduling.
 
 Already agreed for both:
 
@@ -1211,9 +1215,9 @@ Workload-Aware Scheduling:
   Unit and webhook coverage for Alpha 2 adds: index-prefix template names (including the
   `[a, b]` vs `[a-b]` case and truncation), default root policy and `minGroupCount`, per-node cap
   rejection (8 groups plus fallback, more than 8 Job replicas with `job`), entry-level fields
-  with `job` accepted only with the gate on, Workload recreation when a defaulted
-  `minGroupCount` or the replica count under `job` changes. Delegated scheduling is tested in its
-  follow-up.
+  with `job` accepted only with the gate on, in-place patching of a defaulted `minGroupCount`,
+  and Workload recreation when the replica count under `job` changes. Delegated scheduling is
+  tested in its follow-up.
 
   DRA resource-claim propagation and feature-gate-disabled behavior are covered at the
   integration level only; the E2E suite does not re-test them on a live cluster.
@@ -1251,9 +1255,8 @@ alongside.
   [Gang of Gangs Support](#gang-of-gangs-support)), named with the index-prefix model.
 - The Alpha rules rejecting a top-level policy together with `replicatedJobs`, and entry-level
   fields together with `job`, are dropped when the gate is on.
-- Delegated scheduling is tracked separately: PodGroup delegation in kubernetes-sigs/jobset#1381
-  (independent of the gate, may ship earlier), then CompositePodGroup delegation with the gate
-  (see [Delegated Scheduling](#delegated-scheduling-parent-owned-workload)).
+- Delegated scheduling is tracked separately in kubernetes-sigs/jobset#1381 (see
+  [Delegated Scheduling](#delegated-scheduling-parent-owned-workload)).
 - Unit, integration, and E2E coverage for the tree, including parent/leaf linkage, the
   gang-of-gangs + `DependsOn` cases above, and a reconcile error (not admission rejection) when
   the CompositePodGroup API is not served.
