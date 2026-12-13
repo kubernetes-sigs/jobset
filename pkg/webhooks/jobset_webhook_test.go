@@ -2673,6 +2673,9 @@ func TestValidateCreate(t *testing.T) {
 		},
 	}
 
+	dottedVolumePod := validPodTemplateSpec.DeepCopy()
+	dottedVolumePod.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: "test.volume", MountPath: "/test/path"}}
+
 	volumeClaimPolicyTests := []validationTestCase{
 		{
 			name: "volumeClaimPolicy is valid since volume exists in the container",
@@ -2912,7 +2915,29 @@ func TestValidateCreate(t *testing.T) {
 					},
 				},
 			},
-			want: errors.Join(fmt.Errorf("a lowercase RFC 1123 subdomain must consist of lower case alphanumeric characters")),
+			want: errors.New("a lowercase RFC 1123 label must consist of lower case alphanumeric characters"),
+		},
+		{
+			name: "volumeClaimPolicy rejects a dotted template name even with a matching volumeMount",
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					SuccessPolicy: &jobset.SuccessPolicy{},
+					VolumeClaimPolicies: []jobset.VolumeClaimPolicy{{
+						Templates: []corev1.PersistentVolumeClaim{{
+							ObjectMeta: metav1.ObjectMeta{Name: "test.volume"},
+							Spec:       testPVCSpec,
+						}},
+					}},
+					ReplicatedJobs: []jobset.ReplicatedJob{{
+						Name:      "job-1",
+						GroupName: "default",
+						Replicas:  1,
+						Template:  batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Template: *dottedVolumePod}},
+					}},
+				},
+			},
+			want: errors.New(`Invalid value: "test.volume": must not contain dots`),
 		},
 		{
 			name: "volumeClaimPolicy is invalid since template name is too long",
