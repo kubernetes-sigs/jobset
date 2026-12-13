@@ -676,8 +676,8 @@ func (j *jobSetWebhook) validateVolumeClaimPolicies(ctx context.Context, js *job
 				))
 			}
 
-			// Validate DNS-1123 subdomain name
-			for _, err := range validation.IsDNS1123Subdomain(template.Name) {
+			// The controller also uses the template name as the Pod volume name.
+			for _, err := range validation.IsDNS1123Label(template.Name) {
 				allErrs = append(allErrs, field.Invalid(templateFieldPath.Child("name"), template.Name, err))
 			}
 
