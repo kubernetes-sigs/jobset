@@ -18,6 +18,7 @@ package webhooktest
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -75,6 +76,7 @@ var _ = ginkgo.Describe("jobset webhook defaulting", func() {
 	type testCase struct {
 		makeJobSet               func(ns *corev1.Namespace) *testing.JobSetWrapper
 		jobSetCreationShouldFail bool
+		expectedCreateError      string
 		defaultsApplied          func(*jobset.JobSet) bool
 		updateJobSet             func(set *jobset.JobSet)
 		updateShouldFail         bool
@@ -92,7 +94,11 @@ var _ = ginkgo.Describe("jobset webhook defaulting", func() {
 			// Verify jobset created successfully.
 			ginkgo.By("checking that jobset creation succeeds")
 			if tc.jobSetCreationShouldFail {
-				gomega.Expect(k8sClient.Create(ctx, js)).Should(gomega.Not(gomega.Succeed()))
+				err := k8sClient.Create(ctx, js)
+				gomega.Expect(err).Should(gomega.HaveOccurred())
+				if tc.expectedCreateError != "" {
+					gomega.Expect(err.Error()).Should(gomega.ContainSubstring(tc.expectedCreateError))
+				}
 				return
 			}
 			gomega.Expect(k8sClient.Create(ctx, js)).Should(gomega.Succeed())
@@ -928,8 +934,82 @@ var _ = ginkgo.Describe("jobset webhook defaulting", func() {
 			},
 			updateShouldFail: false,
 		}),
+		ginkgo.Entry("InPlaceRestart rejects dependsOn on create", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				base := makeInPlaceRestartJobSet("inplace-dependson", ns)
+				template := *base.Obj().Spec.ReplicatedJobs[0].Template.DeepCopy()
+				return base.ReplicatedJob(testing.MakeReplicatedJob("rjob-b").
+					Job(template).
+					Replicas(1).
+					DependsOn([]jobset.DependsOn{{Name: "rjob-a", Status: jobset.DependencyReady}}).
+					Obj())
+			},
+			jobSetCreationShouldFail: true,
+			expectedCreateError:      "dependsOn cannot be set when in-place restart is enabled",
+		}),
+		ginkgo.Entry("InPlaceRestart rejects startupPolicyOrder InOrder on create", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				base := makeInPlaceRestartJobSet("inplace-inorder", ns)
+				template := *base.Obj().Spec.ReplicatedJobs[0].Template.DeepCopy()
+				return base.StartupPolicy(&jobset.StartupPolicy{StartupPolicyOrder: jobset.InOrder}).
+					ReplicatedJob(testing.MakeReplicatedJob("rjob-b").
+						Job(template).
+						Replicas(1).
+						Obj())
+			},
+			jobSetCreationShouldFail: true,
+			expectedCreateError:      "startupPolicyOrder cannot be InOrder when in-place restart is enabled",
+		}),
+		ginkgo.Entry("InPlaceRestart rejects ElasticJobSet scaling on update", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				return makeInPlaceRestartJobSet("inplace-elastic", ns)
+			},
+			updateJobSet: func(js *jobset.JobSet) {
+				features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.ElasticJobSet, true)
+
+				js.Spec.ReplicatedJobs[0].Template.Spec.Parallelism = ptr.To[int32](4)
+				js.Spec.ReplicatedJobs[0].Template.Spec.Completions = ptr.To[int32](4)
+			},
+			updateShouldFail:    true,
+			expectedUpdateError: "Cannot mutate parallelism or completions when in-place restart is enabled",
+		}),
+		ginkgo.Entry("InPlaceRestart allows non-scaling suspend update when ElasticJobSet is enabled", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				return makeInPlaceRestartJobSet("inplace-suspend", ns)
+			},
+			updateJobSet: func(js *jobset.JobSet) {
+				features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.ElasticJobSet, true)
+
+				js.Spec.Suspend = ptr.To(true)
+			},
+			updateShouldFail: false,
+		}),
 	) // end of DescribeTable
 }) // end of Describe
+
+// makeInPlaceRestartJobSet enables the InPlaceRestart feature gate and returns a valid 2-Pod Indexed JobSet.
+func makeInPlaceRestartJobSet(name string, ns *corev1.Namespace) *testing.JobSetWrapper {
+	features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.InPlaceRestart, true)
+
+	jobTemplate := testing.MakeJobTemplate("job", ns.Name).
+		PodSpec(testing.TestPodSpec).
+		CompletionMode(batchv1.IndexedCompletion).
+		Parallelism(2).
+		Completions(2).
+		Obj()
+	jobTemplate.Spec.BackoffLimit = ptr.To[int32](math.MaxInt32)
+	jobTemplate.Spec.PodReplacementPolicy = ptr.To(batchv1.Failed)
+
+	return testing.MakeJobSet(name, ns.Name).
+		FailurePolicy(&jobset.FailurePolicy{
+			MaxRestarts:     3,
+			RestartStrategy: jobset.InPlaceRestart,
+		}).
+		ReplicatedJob(testing.MakeReplicatedJob("rjob-a").
+			Job(jobTemplate).
+			Replicas(1).
+			Obj())
+}
 
 // makeElasticCoordinatorJobSet returns a JobSet with two Indexed ReplicatedJobs of 4 pods each.
 // Its coordinator is pod index 2 of the first ReplicatedJob, rjob-a.
