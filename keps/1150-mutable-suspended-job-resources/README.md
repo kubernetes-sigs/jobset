@@ -52,12 +52,12 @@ This KEP adds container/init-container `resources` to that allow-list.
 
 ### Goals
 
-- Allow only the `resources.requests` and `resources.limits` fields of
-  `spec.replicatedJobs[].template.spec.template.spec.containers[].resources`
-  and `initContainers[].resources` to be mutated while a JobSet is
-  suspended (mirroring existing mutable-while-suspended fields). Existing
-  `resources.claims` entries in the Pod template are preserved and are not
-  treated as mutable.
+- Allow `resources.requests`, `resources.limits`, and `resources.claims` in
+  `spec.replicatedJobs[].template.spec.template.spec.containers[]`
+  and `initContainers[]` to be mutated while a JobSet is suspended
+  (mirroring existing mutable-while-suspended fields). Changing container
+  claim references selects claims already defined in the Pod template's
+  `spec.resourceClaims`; it does not mutate the claims themselves.
 - Propagate resource mutations to child `Job` objects on resume.
 - Gate this behind a new `MutablePodResourcesForSuspendedJobSets` feature gate,
   disabled by default at alpha.
@@ -68,6 +68,9 @@ This KEP adds container/init-container `resources` to that allow-list.
   immutability constraint.
 - Resource mutation for running (non-suspended) JobSets or active Jobs.
 - Mutating any container field other than `resources` while suspended.
+- Mutating ResourceClaims, ResourceClaimTemplates, or the Pod template's
+  `spec.resourceClaims` entries. As in upstream KEP-5440, users must create
+  replacements to change those objects or entries.
 
 ## Proposal
 
@@ -195,18 +198,23 @@ to implement this enhancement.
     the feature gate is disabled.
   - Container resources **cannot** be updated for a running (non-suspended)
     JobSet.
-  - **Claims immutability:** mutating `resources.claims` while suspended is
-    rejected even when the feature gate is enabled.
+  - **DRA references:** changing or removing container `resources.claims`
+    references while suspended is allowed when the feature gate is enabled;
+    changing the Pod's `spec.resourceClaims` entries remains rejected.
+  - Init containers follow the same resource mutability rules, while their
+    image and command remain immutable.
   - **Container invariance:** adding a container while mutating resources
     for a suspended JobSet is rejected (only the `resources` field is
     treated as mutable; other container fields remain immutable).
 - `pkg/controllers` (`jobset_controller_test.go`): `TestMergeContainerResources`
   directly exercises the `mergeContainerResources` helper used on resume:
   no-op when the Job has no containers, resources updated for a container
-  matched by name, `resources.claims` preserved from the child Job (not
-  overwritten by the template), a container with no matching template entry
+  matched by name, `resources.claims` references propagated from the template,
+  resource copies independent of the template, a container with no matching template entry
   left unchanged, and only name-matched containers updated (init-container
-  handling).
+  handling). `resumeJob` tests verify that failed resource propagation emits
+  a warning and returns the update error, but unchanged resources, a disabled
+  feature gate, or successful updates do not emit the warning.
 
 #### Integration Tests
 
@@ -220,7 +228,7 @@ to implement this enhancement.
   existing "jobset is created and its jobs go through a series of updates"
   table so that, with the `MutablePodResourcesForSuspendedJobSets` feature
   gate enabled during the test, mutating container resources on a suspended
-  JobSet propagates the updated requests/limits to the child Jobs.
+  JobSet propagates the updated resources to the child Jobs.
 
 #### E2E Tests
 

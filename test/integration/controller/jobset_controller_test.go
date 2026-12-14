@@ -152,6 +152,18 @@ var _ = ginkgo.Describe("JobSet controller", func() {
 		},
 	}
 
+	// podTemplateResourceUpdates mutates container resources, which is gated behind the
+	// MutablePodResourcesForSuspendedJobSets feature gate. It is kept separate from
+	// podTemplateUpdates so that propagation of the other mutable pod template fields is
+	// still exercised with the feature gate disabled.
+	var podTemplateResourceUpdates = &updatePodTemplateOpts{
+		containerResources: &corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{
+				corev1.ResourceCPU: resource.MustParse("2"),
+			},
+		},
+	}
+
 	ginkgo.DescribeTable("jobset is created and its jobs go through a series of updates",
 		func(tc *testCase) {
 			ctx := context.Background()
@@ -1524,6 +1536,51 @@ var _ = ginkgo.Describe("JobSet controller", func() {
 				},
 			},
 		}),
+		ginkgo.Entry("resume a suspended jobset with mutated container resources", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				// Container resource mutation for suspended JobSets is gated behind the
+				// MutablePodResourcesForSuspendedJobSets feature gate.
+				features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.MutablePodResourcesForSuspendedJobSets, true)
+				return testJobSet(ns).Suspend(true)
+			},
+			steps: []*step{
+				{
+					checkJobSetState: func(js *jobset.JobSet) {
+						ginkgo.By("checking all jobs are suspended")
+						gomega.Eventually(matchJobsSuspendState, timeout, interval).WithArguments(js, true).Should(gomega.Equal(true))
+					},
+					checkJobSetCondition: testutil.JobSetSuspended,
+				},
+				{
+					// K8s 1.36+ requires the Suspended condition to be set on Jobs
+					// before pod template fields can be modified (MutableSchedulingDirectivesForSuspendedJobs).
+					// Simulate kube-controller-manager Job controller behavior since envtest doesn't run it.
+					jobUpdateFn: setJobsSuspendedCondition,
+				},
+				{
+					jobSetUpdateFn: func(js *jobset.JobSet) {
+						updatePodTemplates(js, podTemplateResourceUpdates)
+					},
+				},
+				{
+					jobSetUpdateFn: func(js *jobset.JobSet) {
+						suspendJobSet(js, false)
+					},
+					checkJobSetState: func(js *jobset.JobSet) {
+						gomega.Eventually(matchJobsSuspendState, timeout, interval).WithArguments(js, false).Should(gomega.Equal(true))
+					},
+					checkJobSetCondition: testutil.JobSetResumed,
+				},
+				{
+					checkJobSetState: func(js *jobset.JobSet) {
+						ginkgo.By("checking jobs have the mutated container resources")
+						gomega.Eventually(checkPodTemplateUpdates, timeout, interval).WithArguments(js, podTemplateResourceUpdates).Should(gomega.Equal(true))
+					},
+					jobUpdateFn:          completeAllJobs,
+					checkJobSetCondition: testutil.JobSetCompleted,
+				},
+			},
+		}),
 		ginkgo.Entry("resume a suspended jobset with ExecutionAttemptsTracking disabled", &testCase{
 			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
 				features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.ExecutionAttemptsTracking, false)
@@ -1573,7 +1630,7 @@ var _ = ginkgo.Describe("JobSet controller", func() {
 				},
 				{
 					checkJobSetState: func(js *jobset.JobSet) {
-						ginkgo.By("checking jobs have expected node selectors")
+						ginkgo.By("checking jobs have the updated pod template fields")
 						gomega.Eventually(checkPodTemplateUpdates, timeout, interval).WithArguments(js, podTemplateUpdates).Should(gomega.Equal(true))
 					},
 					jobUpdateFn:          completeAllJobs,
@@ -4092,6 +4149,9 @@ type updatePodTemplateOpts struct {
 	annotations  map[string]string
 	nodeSelector map[string]string
 	tolerations  []corev1.Toleration
+	// containerResources, if set, is applied to the resources of the container named
+	// "test-container" in each ReplicatedJob's pod template.
+	containerResources *corev1.ResourceRequirements
 }
 
 func updatePodTemplates(js *jobset.JobSet, opts *updatePodTemplateOpts) {
@@ -4113,6 +4173,15 @@ func updatePodTemplates(js *jobset.JobSet, opts *updatePodTemplateOpts) {
 
 			// Update tolerations.
 			podTemplate.Spec.Tolerations = opts.tolerations
+
+			// Update container resource requests/limits.
+			if opts.containerResources != nil {
+				for cIdx := range podTemplate.Spec.Containers {
+					if podTemplate.Spec.Containers[cIdx].Name == "test-container" {
+						podTemplate.Spec.Containers[cIdx].Resources = *opts.containerResources
+					}
+				}
+			}
 		}
 		return k8sClient.Update(ctx, &jsGet)
 	}, timeout, interval).Should(gomega.Succeed())
@@ -4169,6 +4238,22 @@ func checkPodTemplateUpdates(js *jobset.JobSet, podTemplateUpdates *updatePodTem
 		for _, toleration := range podTemplateUpdates.tolerations {
 			if !slices.Contains(job.Spec.Template.Spec.Tolerations, toleration) {
 				return false, fmt.Errorf("missing toleration %v", toleration)
+			}
+		}
+
+		// Check container resources were updated.
+		if podTemplateUpdates.containerResources != nil {
+			found := false
+			for _, container := range job.Spec.Template.Spec.Containers {
+				if container.Name == "test-container" {
+					found = true
+					if !apiequality.Semantic.DeepEqual(container.Resources, *podTemplateUpdates.containerResources) {
+						return false, fmt.Errorf("container resources %v != %v", container.Resources, *podTemplateUpdates.containerResources)
+					}
+				}
+			}
+			if !found {
+				return false, fmt.Errorf("container test-container not found")
 			}
 		}
 
