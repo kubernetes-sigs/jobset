@@ -407,19 +407,48 @@ func globalSchedulingInput(globalScheduling *jobset.JobSetScheduling) workloadbu
 	return input
 }
 
-// newBuilderForJobSet creates a workloadbuilder.Builder for the given JobSet.
+// schedulingBuilder pairs a compiled workloadbuilder.Builder with the field path
+// and 64-bit represented pod count of the JobSet scheduling entry it came from,
+// so admission validation can report accurate errors without int32 truncation.
+type schedulingBuilder struct {
+	builder         *workloadbuilder.Builder
+	path            *field.Path
+	representedPods int64
+}
+
+// newBuildersForJobSet creates a workloadbuilder.Builder for the given JobSet.
 // For top-level gang mode (single PodGroup), it creates one item. For per-RJ mode,
 // it creates one item per replicatedJobs group (which may span more than
 // one ReplicatedJob) plus one item for every ReplicatedJob not covered by a group.
 // Since the workloadbuilder only supports single-item trees, in per-RJ mode we
 // return multiple builders.
 func newBuildersForJobSet(js *jobset.JobSet) ([]*workloadbuilder.Builder, error) {
+	items, _, err := compileBuildersForJobSet(js, schedulingRootPath)
+	if err != nil {
+		return nil, err
+	}
+	builders := make([]*workloadbuilder.Builder, len(items))
+	for i := range items {
+		builders[i] = items[i].builder
+	}
+	return builders, nil
+}
+
+func compileBuildersForJobSet(js *jobset.JobSet, rootPath *field.Path) ([]schedulingBuilder, field.ErrorList, error) {
 	scheduling := js.Spec.Scheduling
 	opts := buildOpts(js)
 
 	if UseTopLevelGang(js.Spec.Scheduling) {
+		var totalPods int64
+		for i := range js.Spec.ReplicatedJobs {
+			totalPods += int64(jobsetutil.JobParallelism(&js.Spec.ReplicatedJobs[i])) * int64(js.Spec.ReplicatedJobs[i].Replicas)
+		}
 		item := buildTopLevelGangItem(js)
-		return []*workloadbuilder.Builder{workloadbuilder.NewBuilder(item, opts)}, nil
+		return []schedulingBuilder{{
+			builder:         workloadbuilder.NewBuilder(item, opts),
+			path:            rootPath,
+			representedPods: totalPods,
+		}}, nil, nil
 	}
 
 	rjobsByName := make(map[string]*jobset.ReplicatedJob, len(js.Spec.ReplicatedJobs))
@@ -427,7 +456,8 @@ func newBuildersForJobSet(js *jobset.JobSet) ([]*workloadbuilder.Builder, error)
 		rjobsByName[js.Spec.ReplicatedJobs[i].Name] = &js.Spec.ReplicatedJobs[i]
 	}
 
-	var builders []*workloadbuilder.Builder
+	var items []schedulingBuilder
+	var validationErrs field.ErrorList
 	// seenNames tracks every WorkloadItem/PodGroupTemplate name generated so
 	// far. Names are derived independently for grouped policies
 	// (groupTemplateName), per-Job items (perJobTemplateName), and ungrouped
@@ -439,12 +469,16 @@ func newBuildersForJobSet(js *jobset.JobSet) ([]*workloadbuilder.Builder, error)
 	// safety net so PodGroupTemplates are never silently overwritten, failing
 	// loudly here rather than opaquely at Workload creation.
 	seenNames := sets.New[string]()
-	addBuilder := func(item *workloadbuilder.WorkloadItem) error {
+	addBuilder := func(item *workloadbuilder.WorkloadItem, itemPath *field.Path, representedPods int64) error {
 		if seenNames.Has(item.Name) {
 			return &duplicateSchedulingGroupNameError{name: item.Name}
 		}
 		seenNames.Insert(item.Name)
-		builders = append(builders, workloadbuilder.NewBuilder(item, opts))
+		items = append(items, schedulingBuilder{
+			builder:         workloadbuilder.NewBuilder(item, opts),
+			path:            itemPath,
+			representedPods: representedPods,
+		})
 		return nil
 	}
 
@@ -452,6 +486,7 @@ func newBuildersForJobSet(js *jobset.JobSet) ([]*workloadbuilder.Builder, error)
 	if scheduling != nil {
 		for i := range scheduling.ReplicatedJobs {
 			policy := &scheduling.ReplicatedJobs[i]
+			entryPath := rootPath.Child("replicatedJobs").Index(i)
 			var members []*jobset.ReplicatedJob
 			for _, name := range policy.TargetReplicatedJobs {
 				rjob, ok := rjobsByName[name]
@@ -472,17 +507,32 @@ func newBuildersForJobSet(js *jobset.JobSet) ([]*workloadbuilder.Builder, error)
 			// guarantees exactly one member in this case.
 			if policy.Job != nil {
 				rjob := members[0]
+				if rjob.Replicas < 1 {
+					if len(policy.TargetReplicatedJobs) == 1 {
+						validationErrs = append(validationErrs, field.Invalid(
+							entryPath.Child("job"),
+							rjob.Replicas,
+							fmt.Sprintf("replicatedJob %q must have at least 1 replica when job scheduling is configured", rjob.Name),
+						))
+					}
+					continue
+				}
+				podsPerJob := int64(jobsetutil.JobParallelism(rjob))
 				for jobIdx := 0; jobIdx < int(rjob.Replicas); jobIdx++ {
 					item := buildJobItem(js, rjob, jobIdx, policy.Job, scheduling)
-					if err := addBuilder(item); err != nil {
-						return nil, err
+					if err := addBuilder(item, entryPath.Child("job"), podsPerJob); err != nil {
+						return nil, nil, err
 					}
 				}
 				continue
 			}
+			var groupPods int64
+			for _, rjob := range members {
+				groupPods += int64(jobsetutil.JobParallelism(rjob)) * int64(rjob.Replicas)
+			}
 			item := buildGroupItem(js, members, policy, scheduling)
-			if err := addBuilder(item); err != nil {
-				return nil, err
+			if err := addBuilder(item, entryPath, groupPods); err != nil {
+				return nil, nil, err
 			}
 		}
 	}
@@ -492,12 +542,13 @@ func newBuildersForJobSet(js *jobset.JobSet) ([]*workloadbuilder.Builder, error)
 		if grouped.Has(rjob.Name) {
 			continue
 		}
+		pods := int64(jobsetutil.JobParallelism(rjob)) * int64(rjob.Replicas)
 		item := buildPerRJItem(js, rjob, scheduling)
-		if err := addBuilder(item); err != nil {
-			return nil, err
+		if err := addBuilder(item, rootPath, pods); err != nil {
+			return nil, nil, err
 		}
 	}
-	return builders, nil
+	return items, validationErrs, nil
 }
 
 // buildWorkloadFromBuilders compiles the Workload from the builders. Since each builder
@@ -539,7 +590,7 @@ func buildWorkloadFromBuilders(builders []*workloadbuilder.Builder) (*scheduling
 // using the workloadbuilder's Validate method. This runs declarative validation on
 // the building blocks and the complex cross-field controller-policy checks.
 func ValidateSchedulingWithBuilder(ctx context.Context, js *jobset.JobSet, rootPath *field.Path) field.ErrorList {
-	builders, err := newBuildersForJobSet(js)
+	items, validationErrs, err := compileBuildersForJobSet(js, rootPath)
 	if err != nil {
 		var dupErr *duplicateSchedulingGroupNameError
 		if errors.As(err, &dupErr) {
@@ -547,16 +598,52 @@ func ValidateSchedulingWithBuilder(ctx context.Context, js *jobset.JobSet, rootP
 		}
 		return field.ErrorList{field.InternalError(rootPath, err)}
 	}
+	var allErrs field.ErrorList
+	allErrs = append(allErrs, validationErrs...)
+	// A Workload requires at least one PodGroupTemplate. Reject configurations
+	// that compile zero templates at admission rather than failing Workload
+	// compilation on every reconcile.
+	if len(items) == 0 && len(allErrs) == 0 {
+		return field.ErrorList{field.Invalid(rootPath, 0, "must compile to at least one PodGroupTemplate")}
+	}
 	// Each builder compiles into one PodGroupTemplate, and the upstream Workload
 	// API caps a Workload at WorkloadMaxPodGroupTemplates. Reject the JobSet here
 	// rather than let Workload creation fail as Invalid on every reconcile (e.g.
 	// job: {} on a ReplicatedJob with replicas > 8), which would create no Jobs.
-	if len(builders) > schedulingv1beta1.WorkloadMaxPodGroupTemplates {
-		return field.ErrorList{field.TooMany(rootPath, len(builders), schedulingv1beta1.WorkloadMaxPodGroupTemplates)}
+	if len(items) > schedulingv1beta1.WorkloadMaxPodGroupTemplates {
+		return append(allErrs, field.TooMany(rootPath, len(items), schedulingv1beta1.WorkloadMaxPodGroupTemplates))
 	}
-	var allErrs field.ErrorList
-	for _, b := range builders {
-		allErrs = append(allErrs, b.Validate(ctx, workloadbuilder.ValidationInput{})...)
+	reportedZeroPodPaths := sets.New[string]()
+	for _, item := range items {
+		errs := item.builder.Validate(ctx, workloadbuilder.ValidationInput{})
+		if len(errs) > 0 {
+			allErrs = append(allErrs, errs...)
+			continue
+		}
+		// The upstream scheduling/v1beta1 Workload API enforces gang.minCount >= 1.
+		// Declarative validation above runs on user inputs where derived gang
+		// minCounts are unset; compile the template to reject any derived gang
+		// PodGroupTemplate whose minCount would be 0 (for example from replicas,
+		// parallelism, or completions set to 0), which would otherwise fail
+		// Workload creation as Invalid on every reconcile.
+		wl, err := item.builder.BuildWorkload()
+		if err != nil {
+			allErrs = append(allErrs, field.InternalError(item.path, err))
+			continue
+		}
+		for _, tmpl := range wl.Spec.PodGroupTemplates {
+			if tmpl.SchedulingPolicy.Gang != nil && item.representedPods < 1 && tmpl.SchedulingPolicy.Gang.MinCount < 1 {
+				pathKey := item.path.String()
+				if !reportedZeroPodPaths.Has(pathKey) {
+					reportedZeroPodPaths.Insert(pathKey)
+					allErrs = append(allErrs, field.Invalid(
+						item.path,
+						item.representedPods,
+						"must represent at least 1 pod for gang scheduling (derived gang minCount must be >= 1)",
+					))
+				}
+			}
+		}
 	}
 	return allErrs
 }

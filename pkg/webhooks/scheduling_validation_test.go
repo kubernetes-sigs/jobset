@@ -201,3 +201,197 @@ func TestSchedulingWithSequencedStartup(t *testing.T) {
 		}
 	}
 }
+
+func TestSchedulingRejectsZeroPodTemplatesAndZeroReplicaPerJob(t *testing.T) {
+	features.SetFeatureGateDuringTest(t, features.JobSetWorkloadAwareSchedulingAPI, true)
+	webhook := &jobSetWebhook{client: fake.NewFakeClient()}
+	ctx := context.Background()
+
+	makeRJob := func(name string, replicas int32, parallelism, completions *int32) jobset.ReplicatedJob {
+		return jobset.ReplicatedJob{
+			Name:      name,
+			GroupName: "default",
+			Replicas:  replicas,
+			Template: batchv1.JobTemplateSpec{
+				Spec: batchv1.JobSpec{
+					Parallelism: parallelism,
+					Completions: completions,
+					Template:    *TestPodTemplate.DeepCopy(),
+				},
+			},
+		}
+	}
+
+	basicCompositePolicy := &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
+		Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+	}
+	basicLeafPolicy := &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{
+		Basic: &schedulingv1alpha3.WorkloadPodGroupBasicSchedulingPolicy{},
+	}
+
+	tests := []struct {
+		name            string
+		rjobs           []jobset.ReplicatedJob
+		scheduling      *jobset.JobSetScheduling
+		wantErrContains string
+	}{
+		{
+			name:            "top-level gang with zero replicas is rejected",
+			rjobs:           []jobset.ReplicatedJob{makeRJob("workers", 0, ptr.To[int32](2), nil)},
+			scheduling:      &jobset.JobSetScheduling{},
+			wantErrContains: "must represent at least 1 pod for gang scheduling",
+		},
+		{
+			name:            "top-level gang with zero parallelism is rejected",
+			rjobs:           []jobset.ReplicatedJob{makeRJob("workers", 1, ptr.To[int32](0), nil)},
+			scheduling:      &jobset.JobSetScheduling{},
+			wantErrContains: "must represent at least 1 pod for gang scheduling",
+		},
+		{
+			name:            "top-level gang with zero completions is rejected",
+			rjobs:           []jobset.ReplicatedJob{makeRJob("workers", 1, ptr.To[int32](2), ptr.To[int32](0))},
+			scheduling:      &jobset.JobSetScheduling{},
+			wantErrContains: "must represent at least 1 pod for gang scheduling",
+		},
+		{
+			name: "top-level basic with zero replicas is allowed",
+			rjobs: []jobset.ReplicatedJob{
+				makeRJob("workers", 0, ptr.To[int32](2), nil),
+			},
+			scheduling: &jobset.JobSetScheduling{
+				SchedulingPolicy: basicCompositePolicy,
+			},
+		},
+		{
+			name: "top-level gang with mixed zero and positive replicas is allowed",
+			rjobs: []jobset.ReplicatedJob{
+				makeRJob("optional", 0, ptr.To[int32](2), nil),
+				makeRJob("workers", 1, ptr.To[int32](2), nil),
+			},
+			scheduling: &jobset.JobSetScheduling{},
+		},
+		{
+			name: "per-RJ gang with zero replicas is rejected",
+			rjobs: []jobset.ReplicatedJob{
+				makeRJob("driver", 1, ptr.To[int32](1), nil),
+				makeRJob("workers", 0, ptr.To[int32](2), nil),
+			},
+			scheduling: &jobset.JobSetScheduling{
+				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+					{TargetReplicatedJobs: []string{"driver"}},
+					{TargetReplicatedJobs: []string{"workers"}},
+				},
+			},
+			wantErrContains: "spec.scheduling.replicatedJobs[1]",
+		},
+		{
+			name: "per-RJ basic with zero replicas is allowed",
+			rjobs: []jobset.ReplicatedJob{
+				makeRJob("workers", 0, ptr.To[int32](2), nil),
+			},
+			scheduling: &jobset.JobSetScheduling{
+				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+					{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: basicCompositePolicy},
+				},
+			},
+		},
+		{
+			name: "grouped gang with mixed zero and positive replicas is allowed",
+			rjobs: []jobset.ReplicatedJob{
+				makeRJob("optional", 0, ptr.To[int32](2), nil),
+				makeRJob("workers", 1, ptr.To[int32](2), nil),
+			},
+			scheduling: &jobset.JobSetScheduling{
+				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+					{TargetReplicatedJobs: []string{"optional", "workers"}},
+				},
+			},
+		},
+		{
+			name: "per-Job scheduling with zero replicas is rejected",
+			rjobs: []jobset.ReplicatedJob{
+				makeRJob("workers", 0, ptr.To[int32](2), nil),
+			},
+			scheduling: &jobset.JobSetScheduling{
+				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+					{TargetReplicatedJobs: []string{"workers"}, Job: &jobset.JobScheduling{}},
+				},
+			},
+			wantErrContains: "spec.scheduling.replicatedJobs[0].job",
+		},
+		{
+			name: "per-Job basic scheduling with zero replicas is rejected",
+			rjobs: []jobset.ReplicatedJob{
+				makeRJob("driver", 1, ptr.To[int32](1), nil),
+				makeRJob("workers", 0, ptr.To[int32](2), nil),
+			},
+			scheduling: &jobset.JobSetScheduling{
+				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+					{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: basicCompositePolicy},
+					{TargetReplicatedJobs: []string{"workers"}, Job: &jobset.JobScheduling{SchedulingPolicy: basicLeafPolicy}},
+				},
+			},
+			wantErrContains: "spec.scheduling.replicatedJobs[1].job",
+		},
+		{
+			name: "per-Job gang scheduling with zero parallelism is rejected",
+			rjobs: []jobset.ReplicatedJob{
+				makeRJob("workers", 2, ptr.To[int32](0), nil),
+			},
+			scheduling: &jobset.JobSetScheduling{
+				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+					{TargetReplicatedJobs: []string{"workers"}, Job: &jobset.JobScheduling{}},
+				},
+			},
+			wantErrContains: "spec.scheduling.replicatedJobs[0].job",
+		},
+		{
+			name: "per-Job basic scheduling with zero parallelism and positive replicas is allowed",
+			rjobs: []jobset.ReplicatedJob{
+				makeRJob("workers", 1, ptr.To[int32](0), nil),
+			},
+			scheduling: &jobset.JobSetScheduling{
+				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+					{TargetReplicatedJobs: []string{"workers"}, Job: &jobset.JobScheduling{SchedulingPolicy: basicLeafPolicy}},
+				},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			js := &jobset.JobSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "zero-pods"},
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: tc.rjobs,
+					Scheduling:     tc.scheduling.DeepCopy(),
+				},
+			}
+			require.NoError(t, webhook.Default(ctx, js))
+
+			// Exercise both create and suspended update (adding spec.scheduling).
+			old := js.DeepCopy()
+			old.Spec.Scheduling = nil
+			old.Spec.Suspend = ptr.To(true)
+			old.Status.Conditions = []metav1.Condition{{
+				Type:   string(jobset.JobSetSuspended),
+				Status: metav1.ConditionTrue,
+			}}
+
+			_, createErr := webhook.ValidateCreate(ctx, js)
+			updated := js.DeepCopy()
+			updated.Spec.Suspend = ptr.To(true)
+			_, updateErr := webhook.ValidateUpdate(ctx, old, updated)
+
+			for _, err := range []error{createErr, updateErr} {
+				if tc.wantErrContains == "" {
+					require.NoError(t, err)
+					continue
+				}
+				require.Error(t, err)
+				assert.True(t, apierrors.IsInvalid(err))
+				assert.Contains(t, err.Error(), tc.wantErrContains)
+			}
+		})
+	}
+}
