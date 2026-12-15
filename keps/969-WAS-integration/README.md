@@ -73,7 +73,7 @@ can compile into `Workload` and `PodGroup` resources.
   [Gang of Gangs Support](#gang-of-gangs-support)).
 - Let a parent controller that owns the `Workload` (for example Kubeflow Trainer) delegate the
   runtime `PodGroup`s and `CompositePodGroup`s to JobSet, using the same annotation contract as
-  the Job and LeaderWorkerSet integrations. The detailed design is a follow-up to this KEP (see
+  the Job and LeaderWorkerSet integrations (see
   [Delegated Scheduling](#delegated-scheduling-parent-owned-workload)).
 
 Composite PodGroup is alpha in 1.37 and beta in 1.38, and its upstream feature gate is off by
@@ -134,7 +134,7 @@ Design principles:
 | Keep existing JobSets unchanged | A JobSet without `spec.scheduling` creates no WAS resources. |
 | Avoid reserving resources for suspended workloads | Suspended JobSets have their Workload and PodGroups deleted; they are recreated on resume. |
 | Combine sequencing with Gang scheduling | `DependsOn` and `InOrder` startup use per-ReplicatedJob gangs (or a shared gang that excludes the deferred member from `minCount`) to avoid deadlock. With `JobSetGangOfGangs` on, a Basic root or a Gang root with an explicit `minGroupCount` is also allowed. |
-| Let a parent controller own the Workload | A parent such as Kubeflow Trainer compiles the `Workload` and JobSet materializes only the runtime PodGroups/CompositePodGroups from it. Designed in a follow-up (kubernetes-sigs/jobset#1381). |
+| Let a parent controller own the Workload | A parent such as Kubeflow Trainer compiles the `Workload` and JobSet materializes only the runtime CompositePodGroups and PodGroups under it (see [Delegated Scheduling](#delegated-scheduling-parent-owned-workload)). |
 | Scale an elastic workload | Changes to the represented pod count update the generated Gang `minCount`; other template changes require deleting and recreating the jobset with updated values |
 | Share a DRA claim across a Job's pods | A `resourceClaims` entry in a `JobScheduling` policy is copied to each Job's PodGroup, and each pod references that shared claim explicitly. Pod-level claims such as a per-pod GPU claim remain independent. |
 | Run a TPU multi-slice workload | A JobSet can use a PodGroup per replica and topology constraints to request coordinated placement for TPU slices. The TPU-specific pod resources and topology values remain in the JobSet pod templates. |
@@ -1022,43 +1022,93 @@ With `JobSetGangOfGangs` on:
 ### Delegated Scheduling (Parent-Owned Workload)
 
 A controller that composes JobSets, such as Kubeflow Trainer, owns the `Workload` (KEP-6089: the
-root controller compiles the Workload). JobSet still creates the Jobs, so it is the natural place
-to manage the runtime `PodGroup`s and `CompositePodGroup`s for them. This gives three modes instead
-of two: create nothing, manage only the runtime objects (delegated), or manage everything
-including the Workload (`spec.scheduling` set).
+root controller compiles the Workload). JobSet still creates the Jobs, so it creates the runtime
+`CompositePodGroup`s and `PodGroup`s for them under the parent's tree. JobSet owns the runtime
+objects in both the JobSet-owned and the delegated mode, so creation, sync, suspend, resume, and
+cleanup live in one controller, and the contract works for any parent, not only Trainer.
 
-Delegation follows the KEP-6089 downward annotation contract
-(`scheduling.k8s.io/workload-name`, `scheduling.k8s.io/group-template-name`, and
-`scheduling.k8s.io/parent-compositepodgroup`) that the Job integration (KEP-5547
-`managePodGroupOnly`) and LeaderWorkerSet (KEP-666) already use, so a parent can drive Job, JobSet,
-and LeaderWorkerSet the same way. It is delivered as two separate integrations:
+Delegation uses `CompositePodGroup`s only. There is no interim flat `PodGroup` mode
+(kubernetes-sigs/jobset#1381): on Kubernetes 1.38+ the Job controller's KEP-5547
+`managePodGroupOnly` already creates per-Job `PodGroup`s from a parent's flat templates, so a
+JobSet mode for that case adds nothing. This direction is on the WG Workload Aware Scheduling
+agenda (see [Open Questions](#open-questions)).
 
-1. **PodGroup delegation.** The parent compiles a Workload with flat `PodGroupTemplates` and JobSet
-   creates only the runtime `PodGroup`s for its child Jobs. This needs only the Workload/PodGroup
-   beta APIs and does not depend on `JobSetGangOfGangs`. It is designed in a follow-up update to
-   this KEP, tracked in kubernetes-sigs/jobset#1381.
-2. **CompositePodGroup delegation.** The parent compiles a CompositePodGroup tree and JobSet
-   creates the runtime objects beneath the parent's `CompositePodGroup`. This requires
-   `JobSetGangOfGangs` and uses the same contract.
+**Modes.** A JobSet uses at most one of the two:
 
-The order of the two is under discussion: kubernetes-sigs/jobset#1381 proposes skipping
-PodGroup delegation and going straight to CompositePodGroup delegation. This will be settled at
-WG Workload Aware Scheduling.
+| Mode | Selected by | JobSet creates |
+|---|---|---|
+| None | neither below | nothing |
+| JobSet-owned | `spec.scheduling` | the `Workload` and its runtime tree |
+| Delegated | `scheduling.k8s.io/workload-name` on the JobSet | only the runtime objects under the parent's `Workload` |
 
-Already agreed for both:
+The webhook rejects a JobSet that sets both. Delegated mode needs `JobSetWorkloadAwareSchedulingAPI`
+and `JobSetGangOfGangs`. With either gate off, a JobSet with the annotation is rejected, the same as
+`spec.scheduling` with the gate off.
 
-- JobSet never creates, adopts, or mutates the parent's `Workload`.
-- JobSet is the controller owner of the runtime objects it creates, with the same lifecycle as in
-  the JobSet-owned mode (deleted on suspend, completion, or failure).
-- The delegation annotations cannot change once set (kubernetes-sigs/lws#1144).
-- When the parent changes a template's `minCount`, existing `PodGroup`s keep their value and new
-  ones take the new value (kubernetes-sigs/lws#1162).
+**Contract.** Delegation follows the KEP-6089 downward annotations that the Job integration
+(KEP-5547) and LeaderWorkerSet (KEP-666) use, so a parent drives Job, JobSet, and LeaderWorkerSet
+the same way. The parent sets:
 
-The rest is left to the follow-up design: how delegated mode is selected and how it interacts
-with `spec.scheduling`, how each ReplicatedJob selects its template, whether a template yields one
-`PodGroup` shared across Jobs or one per Job, runtime object naming, how JobSet and the Job
-controller avoid both creating a `PodGroup`, and what happens while the `Workload` or template
-does not exist yet.
+- On the JobSet:
+  - `scheduling.k8s.io/workload-name` (required): the parent's `Workload`, in the JobSet's
+    namespace.
+  - `scheduling.k8s.io/parent-compositepodgroup` (optional): the runtime `CompositePodGroup` that
+    the JobSet's nodes attach under. When unset, each node the JobSet creates is a root.
+- On every ReplicatedJob's `template.metadata.annotations`:
+  - `scheduling.k8s.io/group-template-name` (required): the template in the parent's `Workload`
+    for that ReplicatedJob. ReplicatedJobs that name the same template share one node, like a
+    `replicatedJobs` entry with several targets.
+
+The parent already knows which ReplicatedJob maps to which node, so a per-ReplicatedJob reference
+lets it nest JobSet anywhere in its tree. A fixed layout would break as soon as a parent nests
+differently (for example Trainer adding its own `CompositePodGroup` above a JobSet and a
+LeaderWorkerSet).
+
+The template kind sets what JobSet creates, matching levels 2 and 3 of the
+[JobSet-owned tree](#gang-of-gangs-support):
+
+- A `PodGroupTemplate`: one `PodGroup` shared by every Job of the ReplicatedJobs that name it.
+- A `CompositePodGroupTemplate` with exactly one `PodGroupTemplate` child: one runtime
+  `CompositePodGroup` for the group, and one `PodGroup` per Job from the child template.
+
+Runtime objects are named as in [Naming Convention](#naming-convention). The JobSet name and, for
+per-Job leaves, the Job index are part of the hashed input, so two JobSets under one `Workload`, or
+two Jobs from one template, never collide. Child Jobs carry the leaf's
+`scheduling.k8s.io/group-template-name` and `scheduling.k8s.io/workload-name` and a pod-template
+`schedulingGroup.podGroupName`, as in the JobSet-owned mode, so the Job controller does not create
+`PodGroup`s of its own.
+
+**Watching the parent's Workload.** The parent's `Workload` is not owned by the JobSet, so `Owns()`
+does not enqueue the JobSet for it. The controller adds a field index on JobSets keyed by
+`scheduling.k8s.io/workload-name` and a `Watches(&Workload{}, EnqueueRequestsFromMapFunc(...))`
+whose map function looks up that index in the `Workload`'s namespace. A predicate drops
+status-only updates. This uses the same `Workload` informer as `Owns()`, so it adds no API server
+list or watch, and `Workload`s that no JobSet points at map to nothing. The pattern is the one the
+controller already uses to watch Pods for in-place restart.
+
+**Lifecycle.**
+
+- **Workload or parent not there yet.** JobSet creates no runtime objects and reports a
+  condition. The `Workload`'s create event triggers the reconcile.
+- **Template missing or of another shape.** Templates cannot be added after a `Workload` is
+  created, so this cannot fix itself: JobSet reports a failed condition instead of requeueing.
+- **Suspend, complete, or fail.** JobSet deletes the runtime objects it created and recreates them
+  on resume. It never deletes or changes the parent's `Workload` or `CompositePodGroup`. The JobSet
+  object itself stays, as Trainer requires (kubeflow/trainer#4441).
+- **Parent changes `minCount` or `minGroupCount`.** Both are mutable in 1.38
+  (kubernetes/kubernetes#141023). JobSet patches the existing runtime objects, so an elastic parent
+  can resize without recreating them. This differs from LeaderWorkerSet today, where existing
+  `PodGroup`s keep their value (kubernetes-sigs/lws#1162).
+- **Workload recreated under the same name.** JobSet compares the `Workload` UID recorded on its
+  runtime objects and recreates them when it changes.
+- **JobSet deleted.** OwnerReferences remove the runtime objects.
+
+**Validation.**
+
+- The three annotations cannot change once set (kubernetes-sigs/lws#1144).
+- `scheduling.k8s.io/workload-name` together with `spec.scheduling` is rejected.
+- In delegated mode every ReplicatedJob needs `scheduling.k8s.io/group-template-name`.
+- With either gate off, the annotations are rejected.
 
 ### Workload Lifecycle
 
@@ -1072,7 +1122,7 @@ does not exist yet.
 | Complete or fail | Delete the Workload and PodGroups so the scheduler releases their resources. |
 | Delete | OwnerReferences provide cleanup. |
 | No scheduling configuration | Create no WAS resources. |
-| Delegated (a parent owns the Workload) | Create only the runtime PodGroups/CompositePodGroups from the parent's Workload; never touch the Workload (see [Delegated Scheduling](#delegated-scheduling-parent-owned-workload)). |
+| Delegated (a parent owns the Workload) | Create only the runtime CompositePodGroups and PodGroups under the parent's Workload, delete them on suspend, complete, or fail, and never touch the Workload (see [Delegated Scheduling](#delegated-scheduling-parent-owned-workload)). |
 | Gate disabled with scheduling configured | Reject the JobSet at admission. |
 
 In gang-of-gangs mode (`JobSetGangOfGangs` enabled), "Workload and PodGroups" above includes the
@@ -1216,8 +1266,15 @@ Workload-Aware Scheduling:
   `[a, b]` vs `[a-b]` case and truncation), default root policy and `minGroupCount`, per-node cap
   rejection (8 groups plus fallback, more than 8 Job replicas with `job`), entry-level fields
   with `job` accepted only with the gate on, in-place patching of a defaulted `minGroupCount`,
-  and Workload recreation when the replica count under `job` changes. Delegated scheduling is
-  tested in its follow-up.
+  and Workload recreation when the replica count under `job` changes.
+
+  Delegated scheduling adds: the mode checks (annotation with `spec.scheduling`, a missing
+  `group-template-name`, either gate off, and annotation changes, all rejected); mapping a
+  `PodGroupTemplate` to a shared leaf and a `CompositePodGroupTemplate` to a group with per-Job
+  leaves; the `Workload` watch enqueuing only the JobSets that point at it; waiting for a missing
+  `Workload`; a failed condition for a missing template; patching existing runtime objects when
+  the parent changes `minCount` or `minGroupCount`; recreating them when the `Workload` UID
+  changes; and leaving the parent's `Workload` untouched on suspend and delete.
 
   DRA resource-claim propagation and feature-gate-disabled behavior are covered at the
   integration level only; the E2E suite does not re-test them on a live cluster.
@@ -1255,8 +1312,9 @@ alongside.
   [Gang of Gangs Support](#gang-of-gangs-support)), named with the index-prefix model.
 - The Alpha rules rejecting a top-level policy together with `replicatedJobs`, and entry-level
   fields together with `job`, are dropped when the gate is on.
-- Delegated scheduling is tracked separately in kubernetes-sigs/jobset#1381 (see
-  [Delegated Scheduling](#delegated-scheduling-parent-owned-workload)).
+- Delegated `CompositePodGroup` scheduling (see
+  [Delegated Scheduling](#delegated-scheduling-parent-owned-workload)), with unit, integration,
+  and E2E coverage.
 - Unit, integration, and E2E coverage for the tree, including parent/leaf linkage, the
   gang-of-gangs + `DependsOn` cases above, and a reconcile error (not admission rejection) when
   the CompositePodGroup API is not served.
@@ -1296,6 +1354,9 @@ alongside.
   kubernetes-sigs/jobset#1367 and the Kubeflow Trainer integration (KEP-3015).
 - 2026-11-01: Moved the detailed PodGroup delegation design to a follow-up tracked in
   kubernetes-sigs/jobset#1381.
+- 2026-12-16: Replaced the two-stage delegation outline with a CompositePodGroup-only delegated
+  design and dropped the flat PodGroup mode from kubernetes-sigs/jobset#1381, following discussion
+  with WG Workload Aware Scheduling and Kubeflow Trainer.
 
 ## Drawbacks
 
@@ -1317,6 +1378,11 @@ alongside.
   template and parent annotations on child Jobs and let the Job controller create each leaf.
   JobSet creates the leaves itself because it creates the Jobs and the Job controller support
   needs Kubernetes 1.38; whether to switch once that is available is open.
+- **Delegation scope (WG Workload Aware Scheduling).** Confirm that delegation skips the flat
+  `PodGroup` mode, whether it ships in this KEP or a follow-up, and whether patching existing
+  runtime objects on a parent's `minCount` change should become the shared rule for Job,
+  JobSet, and LeaderWorkerSet (LeaderWorkerSet keeps the old value today,
+  kubernetes-sigs/lws#1162).
 - **Partial quorum with `DependsOn`.** A Gang root with sequenced startup is rejected unless
   `minGroupCount` is explicit. Defaulting it to the number of non-deferred children instead
   would mirror the leaf `minCount` rule; this depends on kubernetes/kubernetes#142855.
