@@ -99,6 +99,7 @@ spec:
                     description: |-
                       replicatedJob is the name of the ReplicatedJob which contains
                       the coordinator pod.
+                    maxLength: 63
                     type: string
                 required:
                 - replicatedJob
@@ -160,6 +161,7 @@ spec:
                             name of the failure policy rule.
                             The name is defaulted to 'failurePolicyRuleN' where N is the index of the failure policy rule.
                             The name must match the regular expression `^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$`.
+                          maxLength: 128
                           type: string
                         onJobFailureMessagePatterns:
                           description: |-
@@ -189,6 +191,7 @@ spec:
                             targetReplicatedJobs are the names of the replicated jobs the operator applies to.
                             An empty list will apply to all replicatedJobs.
                           items:
+                            maxLength: 63
                             type: string
                           type: array
                           x-kubernetes-list-type: atomic
@@ -216,6 +219,7 @@ spec:
                   by RFC 1123. All characters trailing the first "/" must be valid HTTP Path
                   characters as defined by RFC 3986. The value cannot exceed 63 characters.
                   The field is immutable.
+                maxLength: 63
                 type: string
               network:
                 description: network defines the networking options for the jobset.
@@ -236,6 +240,7 @@ spec:
                       subdomain is an explicit choice for a network subdomain name
                       When set, any replicated job in the set is added to this network.
                       Defaults to <jobSet.name> if not set.
+                    maxLength: 63
                     type: string
                 type: object
                 x-kubernetes-validations:
@@ -263,6 +268,7 @@ spec:
                         properties:
                           name:
                             description: name of the previous ReplicatedJob.
+                            maxLength: 63
                             type: string
                           status:
                             description: status defines the condition for the ReplicatedJob.
@@ -287,11 +293,13 @@ spec:
                       default: default
                       description: groupName defines the name of the group this ReplicatedJob
                         belongs to. Defaults to "default"
+                      maxLength: 63
                       type: string
                     name:
                       description: |-
                         name is the name of the entry and will be used as a suffix
                         for the Job name.
+                      maxLength: 63
                       type: string
                     replicas:
                       default: 1
@@ -10349,6 +10357,7 @@ spec:
                       targetReplicatedJobs are the names of the replicated jobs the operator will apply to.
                       A null or empty list will apply to all replicatedJobs.
                     items:
+                      maxLength: 63
                       type: string
                     type: array
                     x-kubernetes-list-type: atomic

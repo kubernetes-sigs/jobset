@@ -136,6 +136,7 @@ type JobSetSpec struct {
 	// The JobSet is always declared succeeded if all jobs in the set
 	// finished with status complete.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="Value is immutable"
+	// +optional
 	SuccessPolicy *SuccessPolicy `json:"successPolicy,omitempty"`
 
 	// failurePolicy configures when to declare the JobSet as
@@ -143,6 +144,7 @@ type JobSetSpec struct {
 	// The JobSet is always declared failed if any job in the set
 	// finished with status failed.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="Value is immutable"
+	// +optional
 	FailurePolicy *FailurePolicy `json:"failurePolicy,omitempty"`
 
 	// suspend suspends all running child Jobs when set to true.
@@ -169,6 +171,7 @@ type JobSetSpec struct {
 	// by RFC 1123. All characters trailing the first "/" must be valid HTTP Path
 	// characters as defined by RFC 3986. The value cannot exceed 63 characters.
 	// The field is immutable.
+	// +kubebuilder:validation:MaxLength=63
 	// +optional
 	ManagedBy *string `json:"managedBy,omitempty"`
 
@@ -345,10 +348,13 @@ type ReplicatedJobStatus struct {
 type JobSet struct {
 	metav1.TypeMeta `json:",inline"`
 	// metadata is the object metadata for JobSet
+	// +optional
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 	// spec is the specification for jobset
+	// +optional
 	Spec JobSetSpec `json:"spec,omitempty"`
 	// status is the status of the jobset
+	// +optional
 	Status JobSetStatus `json:"status,omitempty"`
 }
 
@@ -363,20 +369,26 @@ type JobSetList struct {
 type ReplicatedJob struct {
 	// name is the name of the entry and will be used as a suffix
 	// for the Job name.
-	Name string `json:"name"`
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Name string `json:"name,omitempty"`
 
 	// groupName defines the name of the group this ReplicatedJob belongs to. Defaults to "default"
 	// +kubebuilder:default=default
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
 	GroupName string `json:"groupName,omitempty"`
 
 	// template defines the template of the Job that will be created.
-	Template batchv1.JobTemplateSpec `json:"template"`
+	// +required
+	Template batchv1.JobTemplateSpec `json:"template,omitempty"`
 
 	// replicas is the number of jobs that will be created from this ReplicatedJob's template.
 	// Jobs names will be in the format: <jobSet.name>-<spec.replicatedJob.name>-<job-index>
 	// +kubebuilder:default=1
 	// +kubebuilder:validation:Minimum=0
-	Replicas int32 `json:"replicas,omitempty"`
+	// +optional
+	Replicas *int32 `json:"replicas,omitempty"`
 
 	// dependsOn is an optional list that specifies the preceding ReplicatedJobs upon which
 	// the current ReplicatedJob depends. If specified, the ReplicatedJob will be created
@@ -399,11 +411,14 @@ type ReplicatedJob struct {
 // DependsOn defines the dependency on the previous ReplicatedJob status.
 type DependsOn struct {
 	// name of the previous ReplicatedJob.
-	Name string `json:"name"`
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Name string `json:"name,omitempty"`
 
 	// status defines the condition for the ReplicatedJob. Only Ready or Complete status can be set.
 	// +kubebuilder:validation:Enum=Ready;Complete
-	Status DependsOnStatus `json:"status"`
+	// +required
+	Status DependsOnStatus `json:"status,omitempty"`
 }
 
 type DependsOnStatus string
@@ -428,6 +443,7 @@ type Network struct {
 	// subdomain is an explicit choice for a network subdomain name
 	// When set, any replicated job in the set is added to this network.
 	// Defaults to <jobSet.name> if not set.
+	// +kubebuilder:validation:MaxLength=63
 	// +optional
 	Subdomain string `json:"subdomain,omitempty"`
 
@@ -486,16 +502,20 @@ type FailurePolicyRule struct {
 	// name of the failure policy rule.
 	// The name is defaulted to 'failurePolicyRuleN' where N is the index of the failure policy rule.
 	// The name must match the regular expression `^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$`.
-	Name string `json:"name"`
+	// +kubebuilder:validation:MaxLength=128
+	// +required
+	Name string `json:"name,omitempty"`
 	// action to take if the rule is matched.
 	// Valid values are FailJobSet, RestartJobSet, RestartJobSetAndIgnoreMaxRestarts, RestartJob, RestartJobAndIgnoreMaxRestarts.
 	// +kubebuilder:validation:Enum:=FailJobSet;RestartJobSet;RestartJobSetAndIgnoreMaxRestarts;RestartJob;RestartJobAndIgnoreMaxRestarts
-	Action FailurePolicyAction `json:"action"`
+	// +required
+	Action FailurePolicyAction `json:"action,omitempty"`
 	// onJobFailureReasons is a list of job failures reasons.
 	// The requirement is satisfied
 	// if at least one reason matches the list. An empty list matches any job
 	// failure reason.
 	// +kubebuilder:validation:UniqueItems:true
+	// +optional
 	OnJobFailureReasons []string `json:"onJobFailureReasons,omitempty"`
 	// onJobFailureMessagePatterns is a requirement on the job failure messages.
 	// The requirement is satisfied
@@ -507,9 +527,11 @@ type FailurePolicyRule struct {
 	// except for \C. For an overview of the syntax, see
 	// https://pkg.go.dev/regexp/syntax.
 	// +kubebuilder:validation:UniqueItems:true
+	// +optional
 	OnJobFailureMessagePatterns []string `json:"onJobFailureMessagePatterns,omitempty"`
 	// targetReplicatedJobs are the names of the replicated jobs the operator applies to.
 	// An empty list will apply to all replicatedJobs.
+	// +kubebuilder:validation:items:MaxLength=63
 	// +optional
 	// +listType=atomic
 	TargetReplicatedJobs []string `json:"targetReplicatedJobs,omitempty"`
@@ -522,7 +544,8 @@ type FailurePolicy struct {
 	// any child container. This is required to handle the edge case
 	// in which a container keeps failing too fast to complete a JobSet
 	// restart.
-	MaxRestarts int32 `json:"maxRestarts,omitempty"`
+	// +optional
+	MaxRestarts *int32 `json:"maxRestarts,omitempty"`
 
 	// restartPolicy defines the policy to use when restarting the JobSet.
 	// Defaults to Recreate.
@@ -534,6 +557,7 @@ type FailurePolicy struct {
 	// For a given Job failure, the rules will be evaluated in order,
 	// and only the first matching rule will be executed.
 	// If no matching rule is found, the RestartJobSet action is applied.
+	// +optional
 	Rules []FailurePolicyRule `json:"rules,omitempty"`
 }
 
@@ -566,10 +590,12 @@ const (
 type SuccessPolicy struct {
 	// operator determines either All or Any of the selected jobs should succeed to consider the JobSet successful
 	// +kubebuilder:validation:Enum=All;Any
-	Operator Operator `json:"operator"`
+	// +required
+	Operator Operator `json:"operator,omitempty"`
 
 	// targetReplicatedJobs are the names of the replicated jobs the operator will apply to.
 	// A null or empty list will apply to all replicatedJobs.
+	// +kubebuilder:validation:items:MaxLength=63
 	// +optional
 	// +listType=atomic
 	TargetReplicatedJobs []string `json:"targetReplicatedJobs,omitempty"`
@@ -579,13 +605,17 @@ type SuccessPolicy struct {
 type Coordinator struct {
 	// replicatedJob is the name of the ReplicatedJob which contains
 	// the coordinator pod.
-	ReplicatedJob string `json:"replicatedJob"`
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	ReplicatedJob string `json:"replicatedJob,omitempty"`
 
 	// jobIndex is the index of Job which contains the coordinator pod
 	// (i.e., for a ReplicatedJob with N replicas, there are Job indexes 0 to N-1).
+	// +optional
 	JobIndex int `json:"jobIndex,omitempty"`
 
 	// podIndex is the Job completion index of the coordinator pod.
+	// +optional
 	PodIndex int `json:"podIndex,omitempty"`
 }
 

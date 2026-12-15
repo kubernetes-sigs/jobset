@@ -57,7 +57,6 @@ func schema_jobset_api_jobset_v1_Coordinator(ref common.ReferenceCallback) commo
 					"replicatedJob": {
 						SchemaProps: spec.SchemaProps{
 							Description: "replicatedJob is the name of the ReplicatedJob which contains the coordinator pod.",
-							Default:     "",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -93,7 +92,6 @@ func schema_jobset_api_jobset_v1_DependsOn(ref common.ReferenceCallback) common.
 					"name": {
 						SchemaProps: spec.SchemaProps{
 							Description: "name of the previous ReplicatedJob.",
-							Default:     "",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -101,7 +99,6 @@ func schema_jobset_api_jobset_v1_DependsOn(ref common.ReferenceCallback) common.
 					"status": {
 						SchemaProps: spec.SchemaProps{
 							Description: "status defines the condition for the ReplicatedJob. Only Ready or Complete status can be set.",
-							Default:     "",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -164,7 +161,6 @@ func schema_jobset_api_jobset_v1_FailurePolicyRule(ref common.ReferenceCallback)
 					"name": {
 						SchemaProps: spec.SchemaProps{
 							Description: "name of the failure policy rule. The name is defaulted to 'failurePolicyRuleN' where N is the index of the failure policy rule. The name must match the regular expression `^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$`.",
-							Default:     "",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -172,7 +168,6 @@ func schema_jobset_api_jobset_v1_FailurePolicyRule(ref common.ReferenceCallback)
 					"action": {
 						SchemaProps: spec.SchemaProps{
 							Description: "action to take if the rule is matched. Valid values are FailJobSet, RestartJobSet, RestartJobSetAndIgnoreMaxRestarts, RestartJob, RestartJobAndIgnoreMaxRestarts.",
-							Default:     "",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -698,7 +693,6 @@ func schema_jobset_api_jobset_v1_ReplicatedJob(ref common.ReferenceCallback) com
 					"name": {
 						SchemaProps: spec.SchemaProps{
 							Description: "name is the name of the entry and will be used as a suffix for the Job name.",
-							Default:     "",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -924,7 +918,6 @@ func schema_jobset_api_jobset_v1_SuccessPolicy(ref common.ReferenceCallback) com
 					"operator": {
 						SchemaProps: spec.SchemaProps{
 							Description: "operator determines either All or Any of the selected jobs should succeed to consider the JobSet successful",
-							Default:     "",
 							Type:        []string{"string"},
 							Format:      "",
 						},

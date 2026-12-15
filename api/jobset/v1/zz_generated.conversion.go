@@ -250,14 +250,18 @@ func Convert_v1alpha2_DependsOn_To_v1_DependsOn(in *v1alpha2.DependsOn, out *Dep
 }
 
 func autoConvert_v1_FailurePolicy_To_v1alpha2_FailurePolicy(in *FailurePolicy, out *v1alpha2.FailurePolicy, s conversion.Scope) error {
-	out.MaxRestarts = in.MaxRestarts
+	if err := metav1.Convert_Pointer_int32_To_int32(&in.MaxRestarts, &out.MaxRestarts, s); err != nil {
+		return err
+	}
 	// WARNING: in.RestartPolicy requires manual conversion: does not exist in peer-type
 	out.Rules = *(*[]v1alpha2.FailurePolicyRule)(unsafe.Pointer(&in.Rules))
 	return nil
 }
 
 func autoConvert_v1alpha2_FailurePolicy_To_v1_FailurePolicy(in *v1alpha2.FailurePolicy, out *FailurePolicy, s conversion.Scope) error {
-	out.MaxRestarts = in.MaxRestarts
+	if err := metav1.Convert_int32_To_Pointer_int32(&in.MaxRestarts, &out.MaxRestarts, s); err != nil {
+		return err
+	}
 	// WARNING: in.RestartStrategy requires manual conversion: does not exist in peer-type
 	out.Rules = *(*[]FailurePolicyRule)(unsafe.Pointer(&in.Rules))
 	return nil
@@ -388,7 +392,17 @@ func Convert_v1alpha2_JobSetScheduling_To_v1_JobSetScheduling(in *v1alpha2.JobSe
 }
 
 func autoConvert_v1_JobSetSpec_To_v1alpha2_JobSetSpec(in *JobSetSpec, out *v1alpha2.JobSetSpec, s conversion.Scope) error {
-	out.ReplicatedJobs = *(*[]v1alpha2.ReplicatedJob)(unsafe.Pointer(&in.ReplicatedJobs))
+	if in.ReplicatedJobs != nil {
+		in, out := &in.ReplicatedJobs, &out.ReplicatedJobs
+		*out = make([]v1alpha2.ReplicatedJob, len(*in))
+		for i := range *in {
+			if err := Convert_v1_ReplicatedJob_To_v1alpha2_ReplicatedJob(&(*in)[i], &(*out)[i], s); err != nil {
+				return err
+			}
+		}
+	} else {
+		out.ReplicatedJobs = nil
+	}
 	out.Network = (*v1alpha2.Network)(unsafe.Pointer(in.Network))
 	out.SuccessPolicy = (*v1alpha2.SuccessPolicy)(unsafe.Pointer(in.SuccessPolicy))
 	if in.FailurePolicy != nil {
@@ -416,7 +430,17 @@ func Convert_v1_JobSetSpec_To_v1alpha2_JobSetSpec(in *JobSetSpec, out *v1alpha2.
 }
 
 func autoConvert_v1alpha2_JobSetSpec_To_v1_JobSetSpec(in *v1alpha2.JobSetSpec, out *JobSetSpec, s conversion.Scope) error {
-	out.ReplicatedJobs = *(*[]ReplicatedJob)(unsafe.Pointer(&in.ReplicatedJobs))
+	if in.ReplicatedJobs != nil {
+		in, out := &in.ReplicatedJobs, &out.ReplicatedJobs
+		*out = make([]ReplicatedJob, len(*in))
+		for i := range *in {
+			if err := Convert_v1alpha2_ReplicatedJob_To_v1_ReplicatedJob(&(*in)[i], &(*out)[i], s); err != nil {
+				return err
+			}
+		}
+	} else {
+		out.ReplicatedJobs = nil
+	}
 	out.Network = (*Network)(unsafe.Pointer(in.Network))
 	out.SuccessPolicy = (*SuccessPolicy)(unsafe.Pointer(in.SuccessPolicy))
 	if in.FailurePolicy != nil {
@@ -506,7 +530,13 @@ func Convert_v1alpha2_Network_To_v1_Network(in *v1alpha2.Network, out *Network, 
 }
 
 func autoConvert_v1_ReplicatedJob_To_v1alpha2_ReplicatedJob(in *ReplicatedJob, out *v1alpha2.ReplicatedJob, s conversion.Scope) error {
-	*out = *(*v1alpha2.ReplicatedJob)(unsafe.Pointer(in))
+	out.Name = in.Name
+	out.GroupName = in.GroupName
+	out.Template = in.Template
+	if err := metav1.Convert_Pointer_int32_To_int32(&in.Replicas, &out.Replicas, s); err != nil {
+		return err
+	}
+	out.DependsOn = *(*[]v1alpha2.DependsOn)(unsafe.Pointer(&in.DependsOn))
 	return nil
 }
 
@@ -516,7 +546,13 @@ func Convert_v1_ReplicatedJob_To_v1alpha2_ReplicatedJob(in *ReplicatedJob, out *
 }
 
 func autoConvert_v1alpha2_ReplicatedJob_To_v1_ReplicatedJob(in *v1alpha2.ReplicatedJob, out *ReplicatedJob, s conversion.Scope) error {
-	*out = *(*ReplicatedJob)(unsafe.Pointer(in))
+	out.Name = in.Name
+	out.GroupName = in.GroupName
+	out.Template = in.Template
+	if err := metav1.Convert_int32_To_Pointer_int32(&in.Replicas, &out.Replicas, s); err != nil {
+		return err
+	}
+	out.DependsOn = *(*[]DependsOn)(unsafe.Pointer(&in.DependsOn))
 	return nil
 }
 

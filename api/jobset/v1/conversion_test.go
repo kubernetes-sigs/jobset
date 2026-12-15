@@ -35,7 +35,7 @@ func hubJobSet(mutate func(*v1alpha2.JobSet)) *v1alpha2.JobSet {
 	js := &v1alpha2.JobSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "js", Annotations: map[string]string{"keep": "me"}},
 		Spec: v1alpha2.JobSetSpec{
-			ReplicatedJobs: []v1alpha2.ReplicatedJob{{Name: "a"}, {Name: "b"}, {Name: "c"}},
+			ReplicatedJobs: []v1alpha2.ReplicatedJob{{Name: "a", Replicas: 1}, {Name: "b", Replicas: 1}, {Name: "c", Replicas: 1}},
 			StartupPolicy:  &v1alpha2.StartupPolicy{StartupPolicyOrder: v1alpha2.AnyOrder},
 		},
 	}
@@ -49,7 +49,7 @@ func spokeJobSet(mutate func(*JobSet)) *JobSet {
 	js := &JobSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "js", Annotations: map[string]string{"keep": "me"}},
 		Spec: JobSetSpec{
-			ReplicatedJobs: []ReplicatedJob{{Name: "a"}, {Name: "b"}, {Name: "c"}},
+			ReplicatedJobs: []ReplicatedJob{{Name: "a", Replicas: ptr.To[int32](1)}, {Name: "b", Replicas: ptr.To[int32](1)}, {Name: "c", Replicas: ptr.To[int32](1)}},
 		},
 	}
 	if mutate != nil {
@@ -112,7 +112,7 @@ func TestConvertV1alpha2ToV1(t *testing.T) {
 				js.Spec.FailurePolicy = &v1alpha2.FailurePolicy{MaxRestarts: 2, RestartStrategy: v1alpha2.BlockingRecreate}
 			}),
 			want: spokeJobSet(func(js *JobSet) {
-				js.Spec.FailurePolicy = &FailurePolicy{MaxRestarts: 2, RestartPolicy: ptr.To(BlockingRecreate)}
+				js.Spec.FailurePolicy = &FailurePolicy{MaxRestarts: ptr.To[int32](2), RestartPolicy: ptr.To(BlockingRecreate)}
 			}),
 		},
 		"unset restartStrategy leaves restartPolicy nil": {
@@ -120,7 +120,7 @@ func TestConvertV1alpha2ToV1(t *testing.T) {
 				js.Spec.FailurePolicy = &v1alpha2.FailurePolicy{MaxRestarts: 2}
 			}),
 			want: spokeJobSet(func(js *JobSet) {
-				js.Spec.FailurePolicy = &FailurePolicy{MaxRestarts: 2}
+				js.Spec.FailurePolicy = &FailurePolicy{MaxRestarts: ptr.To[int32](2)}
 			}),
 		},
 		"Completed status becomes Complete": {
@@ -207,10 +207,20 @@ func TestConvertV1ToV1alpha2(t *testing.T) {
 		},
 		"nil restartPolicy leaves restartStrategy unset": {
 			in: spokeJobSet(func(js *JobSet) {
-				js.Spec.FailurePolicy = &FailurePolicy{MaxRestarts: 1}
+				js.Spec.FailurePolicy = &FailurePolicy{MaxRestarts: ptr.To[int32](1)}
 			}),
 			want: hubJobSet(func(js *v1alpha2.JobSet) {
 				js.Spec.FailurePolicy = &v1alpha2.FailurePolicy{MaxRestarts: 1}
+			}),
+		},
+		"unset replicas and maxRestarts become 0": {
+			in: spokeJobSet(func(js *JobSet) {
+				js.Spec.ReplicatedJobs[0].Replicas = nil
+				js.Spec.FailurePolicy = &FailurePolicy{}
+			}),
+			want: hubJobSet(func(js *v1alpha2.JobSet) {
+				js.Spec.ReplicatedJobs[0].Replicas = 0
+				js.Spec.FailurePolicy = &v1alpha2.FailurePolicy{}
 			}),
 		},
 		"Complete status becomes Completed": {
@@ -301,7 +311,8 @@ func TestRoundTripV1alpha2(t *testing.T) {
 }
 
 // TestRoundTripV1 converts random v1 JobSets to v1alpha2 and back, and
-// expects them unchanged.
+// expects them unchanged, except that unset replicas and maxRestarts come
+// back as 0.
 func TestRoundTripV1(t *testing.T) {
 	f := newFiller(2)
 	for i := range fuzzIterations {
@@ -317,6 +328,15 @@ func TestRoundTripV1(t *testing.T) {
 			}
 		}
 		want := in.DeepCopy()
+		// v1alpha2 has no unset replicas or maxRestarts, so they come back as 0.
+		for j := range want.Spec.ReplicatedJobs {
+			if want.Spec.ReplicatedJobs[j].Replicas == nil {
+				want.Spec.ReplicatedJobs[j].Replicas = ptr.To[int32](0)
+			}
+		}
+		if want.Spec.FailurePolicy != nil && want.Spec.FailurePolicy.MaxRestarts == nil {
+			want.Spec.FailurePolicy.MaxRestarts = ptr.To[int32](0)
+		}
 
 		hub := &v1alpha2.JobSet{}
 		require.NoError(t, Convert_v1_JobSet_To_v1alpha2_JobSet(in, hub, nil), "iteration %d", i)

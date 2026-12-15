@@ -72,6 +72,9 @@ func TestCRDVersions(t *testing.T) {
 //   - spec.failurePolicy.restartStrategy is renamed to restartPolicy (#1090).
 //   - status.replicatedJobsStatus[].succeeded is renamed to complete (#723).
 //   - The Completed printer column becomes Complete (#723).
+//   - Names get the maxLength the webhook already enforces: 63 for managedBy,
+//     network.subdomain, replicatedJob names and groupName, and every reference
+//     to a replicatedJob name, and 128 for failure policy rule names.
 func TestCRDSchemaV1Changes(t *testing.T) {
 	versions := loadCRDVersions(t)
 	v1, v1alpha2 := versions["v1"], versions["v1alpha2"]
@@ -89,6 +92,21 @@ func TestCRDSchemaV1Changes(t *testing.T) {
 	failurePolicyProps := child(t, wantSpecProps, "failurePolicy", "properties")
 	failurePolicyProps["restartPolicy"] = failurePolicyProps["restartStrategy"]
 	delete(failurePolicyProps, "restartStrategy")
+
+	setMaxLength := func(m map[string]any, n int, keys ...string) {
+		child(t, m, keys...)["maxLength"] = float64(n)
+	}
+	setMaxLength(wantSpecProps, 63, "managedBy")
+	setMaxLength(wantSpecProps, 63, "network", "properties", "subdomain")
+	setMaxLength(wantSpecProps, 63, "coordinator", "properties", "replicatedJob")
+	setMaxLength(wantSpecProps, 63, "successPolicy", "properties", "targetReplicatedJobs", "items")
+	rjProps := child(t, wantSpecProps, "replicatedJobs", "items", "properties")
+	setMaxLength(rjProps, 63, "name")
+	setMaxLength(rjProps, 63, "groupName")
+	setMaxLength(rjProps, 63, "dependsOn", "items", "properties", "name")
+	ruleProps := child(t, failurePolicyProps, "rules", "items", "properties")
+	setMaxLength(ruleProps, 128, "name")
+	setMaxLength(ruleProps, 63, "targetReplicatedJobs", "items")
 
 	rjStatus := child(t, want, "openAPIV3Schema", "properties", "status", "properties", "replicatedJobsStatus", "items")
 	rjStatusProps := child(t, rjStatus, "properties")
