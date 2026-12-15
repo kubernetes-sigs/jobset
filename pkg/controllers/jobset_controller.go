@@ -312,7 +312,7 @@ func (r *JobSetReconciler) reconcile(ctx context.Context, js *jobset.JobSet, upd
 				return ctrl.Result{}, err
 			}
 			if !ready {
-				return ctrl.Result{}, nil
+				return ctrl.Result{RequeueAfter: deadlineRequeueAfter}, nil
 			}
 		}
 	}
@@ -327,7 +327,7 @@ func (r *JobSetReconciler) reconcile(ctx context.Context, js *jobset.JobSet, upd
 			log.Error(err, "deleting jobs with stale scheduling configuration")
 			return ctrl.Result{}, err
 		}
-		return ctrl.Result{}, nil
+		return ctrl.Result{RequeueAfter: deadlineRequeueAfter}, nil
 	}
 
 	// Opportunistically patch existing active jobs for pod-level scaling

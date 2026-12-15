@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -302,6 +303,7 @@ func adlsScheme() *runtime.Scheme {
 	utilruntime.Must(jobset.AddToScheme(s))
 	utilruntime.Must(batchv1.AddToScheme(s))
 	utilruntime.Must(corev1.AddToScheme(s))
+	utilruntime.Must(schedulingv1beta1.AddToScheme(s))
 	return s
 }
 
@@ -489,4 +491,97 @@ func TestExecuteActiveDeadlinePolicyIncrementsMetric(t *testing.T) {
 
 	after := testutil.ToFloat64(metrics.ActiveDeadlineExceededTotal.WithLabelValues(name, ns))
 	require.Equal(t, before+1, after, "expected active_deadline_exceeded_total to increment by 1")
+}
+
+// TestReconcileActiveDeadlineRequeueWhenWaitingOnScheduling verifies that the
+// active-deadline requeue duration is preserved when reconcile returns early
+// while waiting for terminating scheduling objects or stale-scheduling child Jobs.
+// Without RequeueAfter, a JobSet wedged on a terminating Workload, PodGroup, or
+// stale Job would receive no further watch events and never fail at expiry.
+func TestReconcileActiveDeadlineRequeueWhenWaitingOnScheduling(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	startTime := metav1.NewTime(now.Add(-10 * time.Second))
+	const deadlineSeconds int64 = 60
+	wantRemaining := 50 * time.Second
+
+	tests := []struct {
+		name                  string
+		activeDeadlineSeconds *int64
+		staleChildJob         bool
+		wantRequeueAfter      time.Duration
+	}{
+		{
+			name:                  "waiting for terminating scheduling objects requeues at active deadline",
+			activeDeadlineSeconds: ptr.To(deadlineSeconds),
+			wantRequeueAfter:      wantRemaining,
+		},
+		{
+			name:                  "deleting stale scheduling child jobs requeues at active deadline",
+			activeDeadlineSeconds: ptr.To(deadlineSeconds),
+			staleChildJob:         true,
+			wantRequeueAfter:      wantRemaining,
+		},
+		{
+			name:             "waiting for terminating scheduling objects without deadline does not requeue",
+			wantRequeueAfter: 0,
+		},
+		{
+			name:             "deleting stale scheduling child jobs without deadline does not requeue",
+			staleChildJob:    true,
+			wantRequeueAfter: 0,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, ctx := ktesting.NewTestContext(t)
+			features.SetFeatureGateDuringTest(t, features.JobSetActiveDeadlineSeconds, true)
+			features.SetFeatureGateDuringTest(t, features.JobSetWorkloadAwareSchedulingAPI, true)
+
+			scheme := adlsScheme()
+			js := adlsJobSet(1)
+			js.Spec.Scheduling = &jobset.JobSetScheduling{}
+			js.Spec.ActiveDeadlineSeconds = tc.activeDeadlineSeconds
+			js.Status.StartTime = ptr.To(startTime)
+
+			workload, pg := scheduleObjectsForTest(t, js, scheme)
+			objs := []client.Object{js, workload, pg}
+
+			var staleJob *batchv1.Job
+			if tc.staleChildJob {
+				staleJob = adlsChildJob(js, 0, "")
+				staleJob.Spec.Parallelism = ptr.To[int32](1)
+				staleJob.Annotations = map[string]string{
+					SchedulingGroupTemplateNameKey: "stale-template",
+				}
+				// Hold the Job in terminating state with a finalizer so deletion
+				// triggers an early return without immediately removing it.
+				staleJob.Finalizers = []string{"jobset.x-k8s.io/test-hold"}
+				objs = append(objs, staleJob)
+			}
+
+			c := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(objs...).
+				WithStatusSubresource(&jobset.JobSet{}, &batchv1.Job{}).
+				WithIndex(&batchv1.Job{}, constants.JobsIndexByJobSetKey, adlsJobIndex).
+				Build()
+
+			if !tc.staleChildJob {
+				// Leave the PodGroup terminating (held by its test finalizer) so
+				// schedulingObjectsReady returns false and reconcile exits early.
+				require.NoError(t, c.Delete(ctx, pg))
+			}
+
+			r := &JobSetReconciler{
+				Client: c,
+				Scheme: scheme,
+				clock:  clocktesting.NewFakeClock(now),
+			}
+
+			res, err := r.reconcile(ctx, js, &statusUpdateOpts{})
+			require.NoError(t, err)
+			require.Equal(t, tc.wantRequeueAfter, res.RequeueAfter)
+		})
+	}
 }
