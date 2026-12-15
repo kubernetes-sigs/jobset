@@ -189,6 +189,12 @@ func main() {
 	}
 	options.Metrics = metricsServerOptions
 
+	// Indexes and event predicates do not exclude unrelated objects from the cache.
+	// Restrict Pod and Job list/watch requests to JobSet children when enabled.
+	if features.Enabled(features.JobSetScopedResourceCache) {
+		options.Cache = config.NewCacheOptions()
+	}
+
 	ctx := ctrl.SetupSignalHandler()
 	if cfg.InternalCertManagement != nil && *cfg.InternalCertManagement.Enable {
 		if err = cert.BootstrapCerts(ctx, kubeConfig, cfg); err != nil {

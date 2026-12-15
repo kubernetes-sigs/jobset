@@ -36,11 +36,13 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
 	configv1alpha1 "sigs.k8s.io/jobset/api/config/v1alpha1"
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
+	"sigs.k8s.io/jobset/pkg/config"
 	"sigs.k8s.io/jobset/pkg/constants"
 	testingutil "sigs.k8s.io/jobset/pkg/util/testing"
 )
@@ -49,6 +51,11 @@ const (
 	timeout  = 10 * time.Minute
 	interval = time.Millisecond * 250
 )
+
+// JobSetCacheOptions gives integration managers the resource selectors used by main.
+func JobSetCacheOptions() cache.Options {
+	return config.NewCacheOptions()
+}
 
 func NumExpectedJobs(js *jobset.JobSet) int {
 	expectedJobs := 0
