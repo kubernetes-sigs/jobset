@@ -17,18 +17,19 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from typing import Optional, Set
 from typing_extensions import Self
 
-class IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode(BaseModel):
+class IoK8sApiSchedulingV1WorkloadPodGroupResourceClaim(BaseModel):
     """
-    WorkloadPodGroupDisruptionMode defines how individual pods within a group can be disrupted. Exactly one mode must be set.
+    WorkloadPodGroupResourceClaim references a dynamic resource claim that is shared across pods in the group.
     """ # noqa: E501
-    all: Optional[Dict[str, Any]] = Field(default=None, description="WorkloadPodGroupAllDisruptionMode indicates that all pods in the group must be disrupted together.")
-    single: Optional[Dict[str, Any]] = Field(default=None, description="WorkloadPodGroupSingleDisruptionMode indicates that individual pods can be disrupted independently.")
-    __properties: ClassVar[List[str]] = ["all", "single"]
+    name: StrictStr = Field(description="name uniquely identifies this resource claim inside the group. This field is required. It must be a DNS_LABEL.")
+    resource_claim_name: Optional[StrictStr] = Field(default=None, description="resourceClaimName is the name of a ResourceClaim object in the same namespace. This field is optional. If it is not specified, no resource claim is used. If set, it must be a DNS subdomain.", alias="resourceClaimName")
+    resource_claim_template_name: Optional[StrictStr] = Field(default=None, description="resourceClaimTemplateName is the name of a ResourceClaimTemplate object in the same namespace. This field is optional. If it is not specified, no resource claim template is used. If set, it must be a DNS subdomain.", alias="resourceClaimTemplateName")
+    __properties: ClassVar[List[str]] = ["name", "resourceClaimName", "resourceClaimTemplateName"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -48,7 +49,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode(BaseModel):
 
     @classmethod
     def from_json(cls, json_str: str) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode from a JSON string"""
+        """Create an instance of IoK8sApiSchedulingV1WorkloadPodGroupResourceClaim from a JSON string"""
         return cls.from_dict(json.loads(json_str))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -73,7 +74,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode(BaseModel):
 
     @classmethod
     def from_dict(cls, obj: Optional[Dict[str, Any]]) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode from a dict"""
+        """Create an instance of IoK8sApiSchedulingV1WorkloadPodGroupResourceClaim from a dict"""
         if obj is None:
             return None
 
@@ -81,8 +82,9 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "all": obj.get("all"),
-            "single": obj.get("single")
+            "name": obj.get("name"),
+            "resourceClaimName": obj.get("resourceClaimName"),
+            "resourceClaimTemplateName": obj.get("resourceClaimTemplateName")
         })
         return _obj
 

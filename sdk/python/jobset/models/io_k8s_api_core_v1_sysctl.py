@@ -26,8 +26,8 @@ class IoK8sApiCoreV1Sysctl(BaseModel):
     """
     Sysctl defines a kernel parameter to be set
     """ # noqa: E501
-    name: StrictStr = Field(description="Name of a property to set")
-    value: StrictStr = Field(description="Value of a property to set")
+    name: StrictStr = Field(description="name of a property to set")
+    value: StrictStr = Field(description="value of a property to set")
     __properties: ClassVar[List[str]] = ["name", "value"]
 
     model_config = ConfigDict(

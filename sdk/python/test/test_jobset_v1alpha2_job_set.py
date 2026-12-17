@@ -164,47 +164,35 @@ class TestJobsetV1alpha2JobSet(unittest.TestCase):
                                     manual_selector = True, 
                                     max_failed_indexes = 56, 
                                     parallelism = 56, 
-                                    pod_failure_policy = jobset.models.io/k8s/api/batch/v1/pod_failure_policy.io.k8s.api.batch.v1.PodFailurePolicy(
-                                        rules = [
-                                            jobset.models.io/k8s/api/batch/v1/pod_failure_policy_rule.io.k8s.api.batch.v1.PodFailurePolicyRule(
-                                                action = '', 
-                                                on_exit_codes = jobset.models.io/k8s/api/batch/v1/pod_failure_policy_on_exit_codes_requirement.io.k8s.api.batch.v1.PodFailurePolicyOnExitCodesRequirement(
-                                                    container_name = '', 
-                                                    operator = '', 
-                                                    values = [
-                                                        56
-                                                        ], ), 
-                                                on_pod_conditions = [
-                                                    jobset.models.io/k8s/api/batch/v1/pod_failure_policy_on_pod_conditions_pattern.io.k8s.api.batch.v1.PodFailurePolicyOnPodConditionsPattern(
-                                                        status = '', 
-                                                        type = '', )
-                                                    ], )
-                                            ], ), 
+                                    pod_failure_policy = jobset.models.io/k8s/api/batch/v1/pod_failure_policy.io.k8s.api.batch.v1.PodFailurePolicy(), 
                                     pod_replacement_policy = '', 
                                     scheduling = jobset.models.io/k8s/api/batch/v1/job_scheduling_configuration.io.k8s.api.batch.v1.JobSchedulingConfiguration(
-                                        disruption_mode = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_pod_group_disruption_mode.io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupDisruptionMode(
-                                            all = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_pod_group_all_disruption_mode.io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupAllDisruptionMode(), 
-                                            single = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_pod_group_single_disruption_mode.io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupSingleDisruptionMode(), ), 
+                                        disruption_mode = jobset.models.io/k8s/api/scheduling/v1/workload_pod_group_disruption_mode.io.k8s.api.scheduling.v1.WorkloadPodGroupDisruptionMode(
+                                            all = jobset.models.io/k8s/api/scheduling/v1/workload_pod_group_all_disruption_mode.io.k8s.api.scheduling.v1.WorkloadPodGroupAllDisruptionMode(), 
+                                            single = jobset.models.io/k8s/api/scheduling/v1/workload_pod_group_single_disruption_mode.io.k8s.api.scheduling.v1.WorkloadPodGroupSingleDisruptionMode(), ), 
                                         resource_claims = [
-                                            jobset.models.io/k8s/api/scheduling/v1alpha3/workload_pod_group_resource_claim.io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupResourceClaim(
+                                            jobset.models.io/k8s/api/scheduling/v1/workload_pod_group_resource_claim.io.k8s.api.scheduling.v1.WorkloadPodGroupResourceClaim(
                                                 name = '', 
                                                 resource_claim_name = '', 
                                                 resource_claim_template_name = '', )
                                             ], 
-                                        scheduling_constraints = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_pod_group_scheduling_constraints.io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupSchedulingConstraints(
+                                        scheduling_constraints = jobset.models.io/k8s/api/scheduling/v1/workload_pod_group_scheduling_constraints.io.k8s.api.scheduling.v1.WorkloadPodGroupSchedulingConstraints(
                                             topology = [
-                                                jobset.models.io/k8s/api/scheduling/v1alpha3/topology_constraint.io.k8s.api.scheduling.v1alpha3.TopologyConstraint(
+                                                jobset.models.io/k8s/api/scheduling/v1/workload_topology_constraint.io.k8s.api.scheduling.v1.WorkloadTopologyConstraint(
                                                     key = '', )
                                                 ], ), 
-                                        scheduling_policy = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_pod_group_scheduling_policy.io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupSchedulingPolicy(
-                                            basic = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_pod_group_basic_scheduling_policy.io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupBasicSchedulingPolicy(), 
-                                            gang = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_pod_group_gang_scheduling_policy.io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupGangSchedulingPolicy(
+                                        scheduling_policy = jobset.models.io/k8s/api/scheduling/v1/workload_pod_group_scheduling_policy.io.k8s.api.scheduling.v1.WorkloadPodGroupSchedulingPolicy(
+                                            basic = jobset.models.io/k8s/api/scheduling/v1/workload_pod_group_basic_scheduling_policy.io.k8s.api.scheduling.v1.WorkloadPodGroupBasicSchedulingPolicy(), 
+                                            gang = jobset.models.io/k8s/api/scheduling/v1/workload_pod_group_gang_scheduling_policy.io.k8s.api.scheduling.v1.WorkloadPodGroupGangSchedulingPolicy(
                                                 min_count = 56, ), ), ), 
                                     selector = jobset.models.io/k8s/apimachinery/pkg/apis/meta/v1/label_selector.io.k8s.apimachinery.pkg.apis.meta.v1.LabelSelector(
                                         match_expressions = [
                                             jobset.models.io/k8s/apimachinery/pkg/apis/meta/v1/label_selector_requirement.io.k8s.apimachinery.pkg.apis.meta.v1.LabelSelectorRequirement(
                                                 key = '', 
-                                                operator = '', )
+                                                operator = '', 
+                                                values = [
+                                                    ''
+                                                    ], )
                                             ], 
                                         match_labels = {
                                             'key' : ''
@@ -265,7 +253,6 @@ class TestJobsetV1alpha2JobSet(unittest.TestCase):
                                                     status = '', )
                                                 ], ), 
                                         modify_volume_status = jobset.models.io/k8s/api/core/v1/modify_volume_status.io.k8s.api.core.v1.ModifyVolumeStatus(
-                                            status = '', 
                                             target_volume_attributes_class_name = '', ), 
                                         phase = '', ), )
                                 ], )

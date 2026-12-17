@@ -28,11 +28,11 @@ class IoK8sApiCoreV1ClusterTrustBundleProjection(BaseModel):
     ClusterTrustBundleProjection describes how to select a set of ClusterTrustBundle objects and project their contents into the pod filesystem.
     """ # noqa: E501
     label_selector: Optional[IoK8sApimachineryPkgApisMetaV1LabelSelector] = Field(default=None, alias="labelSelector")
-    name: Optional[StrictStr] = Field(default=None, description="Select a single ClusterTrustBundle by object name.  Mutually-exclusive with signerName and labelSelector.")
-    optional: Optional[StrictBool] = Field(default=None, description="If true, don't block pod startup if the referenced ClusterTrustBundle(s) aren't available.  If using name, then the named ClusterTrustBundle is allowed not to exist.  If using signerName, then the combination of signerName and labelSelector is allowed to match zero ClusterTrustBundles.")
-    path: StrictStr = Field(description="Relative path from the volume root to write the bundle.")
-    signer_name: Optional[StrictStr] = Field(default=None, description="Select all ClusterTrustBundles that match this signer name. Mutually-exclusive with name.  The contents of all selected ClusterTrustBundles will be unified and deduplicated.", alias="signerName")
-    user: Optional[StrictInt] = Field(default=None, description="user is Optional: The owner UID of the created file. If specified, the item-level user field takes precedence over defaultUser. (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.")
+    name: Optional[StrictStr] = Field(default=None, description="name selects a single ClusterTrustBundle by object name.  Mutually-exclusive with signerName and labelSelector.")
+    optional: Optional[StrictBool] = Field(default=None, description="optional indicates that if true, don't block pod startup if the referenced ClusterTrustBundle(s) aren't available.  If using name, then the named ClusterTrustBundle is allowed not to exist.  If using signerName, then the combination of signerName and labelSelector is allowed to match zero ClusterTrustBundles.")
+    path: StrictStr = Field(description="path is the relative path from the volume root to write the bundle.")
+    signer_name: Optional[StrictStr] = Field(default=None, description="signerName selects all ClusterTrustBundles that match this signer name. Mutually-exclusive with name.  The contents of all selected ClusterTrustBundles will be unified and deduplicated.", alias="signerName")
+    user: Optional[StrictInt] = Field(default=None, description="user is Optional: The owner UID of the created file. If specified, the item-level user field takes precedence over defaultUser. (Beta) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.")
     __properties: ClassVar[List[str]] = ["labelSelector", "name", "optional", "path", "signerName", "user"]
 
     model_config = ConfigDict(

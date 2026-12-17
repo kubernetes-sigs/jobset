@@ -26,7 +26,7 @@ class IoK8sApiCoreV1PortworxVolumeSource(BaseModel):
     """
     PortworxVolumeSource represents a Portworx volume resource.
     """ # noqa: E501
-    fs_type: Optional[StrictStr] = Field(default=None, description="fSType represents the filesystem type to mount Must be a filesystem type supported by the host operating system. Ex. \"ext4\", \"xfs\". Implicitly inferred to be \"ext4\" if unspecified.", alias="fsType")
+    fs_type: Optional[StrictStr] = Field(default=None, description="fsType represents the filesystem type to mount Must be a filesystem type supported by the host operating system. Ex. \"ext4\", \"xfs\". Implicitly inferred to be \"ext4\" if unspecified.", alias="fsType")
     read_only: Optional[StrictBool] = Field(default=None, description="readOnly defaults to false (read/write). ReadOnly here will force the ReadOnly setting in VolumeMounts.", alias="readOnly")
     volume_id: StrictStr = Field(description="volumeID uniquely identifies a Portworx volume", alias="volumeID")
     __properties: ClassVar[List[str]] = ["fsType", "readOnly", "volumeID"]

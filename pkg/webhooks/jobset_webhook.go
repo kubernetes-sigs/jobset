@@ -26,9 +26,10 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	apivalidation "k8s.io/apimachinery/pkg/api/validation"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -176,8 +177,8 @@ func (j *jobSetWebhook) Default(ctx context.Context, js *jobset.JobSet) error {
 		// so there is no need to special-case it here.
 		if js.Spec.Scheduling != nil && js.Spec.Scheduling.SchedulingPolicy == nil &&
 			len(js.Spec.Scheduling.ReplicatedJobs) == 0 {
-			js.Spec.Scheduling.SchedulingPolicy = &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-				Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+			js.Spec.Scheduling.SchedulingPolicy = &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+				Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 			}
 		}
 		// Gang minCount is intentionally NOT defaulted here. A webhook-materialized
@@ -244,7 +245,7 @@ func (j *jobSetWebhook) ValidateCreate(ctx context.Context, js *jobset.JobSet) (
 			allErrs = append(allErrs, err)
 		}
 		if len(manager) > maxManagedByLength {
-			allErrs = append(allErrs, field.TooLongMaxLength(fieldPath, manager, maxManagedByLength))
+			allErrs = append(allErrs, field.TooLong(fieldPath, manager, maxManagedByLength))
 		}
 	}
 
@@ -665,7 +666,7 @@ func validateCoordinatorLabelValue(js *jobset.JobSet, jobSetName string) error {
 	jsForValidation.Name = jobSetName
 
 	labelValue := controllers.CoordinatorEndpoint(jsForValidation)
-	errs := validation.IsValidLabelValue(labelValue)
+	errs := content.IsLabelValue(labelValue)
 	if len(errs) > 0 {
 		return fmt.Errorf("spec will lead to invalid label value %q for coordinator label %q (long JobSet / ReplicatedJob / SubDomain name?): %s", labelValue, jobset.CoordinatorKey, strings.Join(errs, ", "))
 	}

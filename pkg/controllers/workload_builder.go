@@ -22,7 +22,7 @@ import (
 	"fmt"
 	"strings"
 
-	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -76,16 +76,16 @@ func buildOpts(js *jobset.JobSet) workloadbuilder.BuildOptions {
 // the leaf PodGroup policy used by the alpha implementation. Composite groups
 // are not materialized yet, so only the policy variant is carried over; a gang's
 // PodGroup minCount is derived from the represented pods by the controller.
-func mapCompositePolicyInput(policy *schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy, pathElements []string) workloadbuilder.PolicyInput {
+func mapCompositePolicyInput(policy *schedulingv1.WorkloadCompositePodGroupSchedulingPolicy, pathElements []string) workloadbuilder.PolicyInput {
 	if policy == nil {
 		return workloadbuilder.PolicyInput{}
 	}
-	wlPolicy := &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{}
+	wlPolicy := &schedulingv1.WorkloadPodGroupSchedulingPolicy{}
 	if policy.Basic != nil {
-		wlPolicy.Basic = &schedulingv1alpha3.WorkloadPodGroupBasicSchedulingPolicy{}
+		wlPolicy.Basic = &schedulingv1.WorkloadPodGroupBasicSchedulingPolicy{}
 	}
 	if policy.Gang != nil {
-		wlPolicy.Gang = &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{}
+		wlPolicy.Gang = &schedulingv1.WorkloadPodGroupGangSchedulingPolicy{}
 	}
 	return workloadbuilder.PolicyInput{
 		PodGroupData: wlPolicy,
@@ -95,7 +95,7 @@ func mapCompositePolicyInput(policy *schedulingv1alpha3.WorkloadCompositePodGrou
 
 // mapPodPolicyInput maps an individual Job's leaf policy directly to the
 // workloadbuilder input.
-func mapPodPolicyInput(policy *schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy, pathElements []string) workloadbuilder.PolicyInput {
+func mapPodPolicyInput(policy *schedulingv1.WorkloadPodGroupSchedulingPolicy, pathElements []string) workloadbuilder.PolicyInput {
 	if policy == nil {
 		return workloadbuilder.PolicyInput{}
 	}
@@ -108,13 +108,13 @@ func mapPodPolicyInput(policy *schedulingv1alpha3.WorkloadPodGroupSchedulingPoli
 // mapCompositeConstraintsInput maps composite constraints to the leaf PodGroup
 // constraints used by the alpha implementation, which does not materialize
 // CompositePodGroups yet.
-func mapCompositeConstraintsInput(constraints *schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints, pathElements []string) workloadbuilder.ConstraintsInput {
+func mapCompositeConstraintsInput(constraints *schedulingv1.WorkloadCompositePodGroupSchedulingConstraints, pathElements []string) workloadbuilder.ConstraintsInput {
 	if constraints == nil {
 		return workloadbuilder.ConstraintsInput{}
 	}
 	return workloadbuilder.ConstraintsInput{
-		PodGroupData: &schedulingv1alpha3.WorkloadPodGroupSchedulingConstraints{
-			Topology: append([]schedulingv1alpha3.TopologyConstraint(nil), constraints.Topology...),
+		PodGroupData: &schedulingv1.WorkloadPodGroupSchedulingConstraints{
+			Topology: append([]schedulingv1.WorkloadTopologyConstraint(nil), constraints.Topology...),
 		},
 		PathElements: pathElements,
 	}
@@ -122,7 +122,7 @@ func mapCompositeConstraintsInput(constraints *schedulingv1alpha3.WorkloadCompos
 
 // mapPodConstraintsInput maps an individual Job's leaf constraints directly
 // to the workloadbuilder input.
-func mapPodConstraintsInput(constraints *schedulingv1alpha3.WorkloadPodGroupSchedulingConstraints, pathElements []string) workloadbuilder.ConstraintsInput {
+func mapPodConstraintsInput(constraints *schedulingv1.WorkloadPodGroupSchedulingConstraints, pathElements []string) workloadbuilder.ConstraintsInput {
 	if constraints == nil {
 		return workloadbuilder.ConstraintsInput{}
 	}
@@ -134,16 +134,16 @@ func mapPodConstraintsInput(constraints *schedulingv1alpha3.WorkloadPodGroupSche
 
 // mapCompositeDisruptionInput maps a composite disruption mode to the leaf
 // PodGroup mode used by the alpha implementation.
-func mapCompositeDisruptionInput(disruption *schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode, pathElements []string) workloadbuilder.DisruptionModeInput {
+func mapCompositeDisruptionInput(disruption *schedulingv1.WorkloadCompositePodGroupDisruptionMode, pathElements []string) workloadbuilder.DisruptionModeInput {
 	if disruption == nil {
 		return workloadbuilder.DisruptionModeInput{}
 	}
-	wlDisruption := &schedulingv1alpha3.WorkloadPodGroupDisruptionMode{}
+	wlDisruption := &schedulingv1.WorkloadPodGroupDisruptionMode{}
 	if disruption.Single != nil {
-		wlDisruption.Single = &schedulingv1alpha3.WorkloadPodGroupSingleDisruptionMode{}
+		wlDisruption.Single = &schedulingv1.WorkloadPodGroupSingleDisruptionMode{}
 	}
 	if disruption.All != nil {
-		wlDisruption.All = &schedulingv1alpha3.WorkloadPodGroupAllDisruptionMode{}
+		wlDisruption.All = &schedulingv1.WorkloadPodGroupAllDisruptionMode{}
 	}
 	return workloadbuilder.DisruptionModeInput{
 		PodGroupData: wlDisruption,
@@ -153,7 +153,7 @@ func mapCompositeDisruptionInput(disruption *schedulingv1alpha3.WorkloadComposit
 
 // mapPodDisruptionInput maps an individual Job's leaf disruption mode directly
 // to the workloadbuilder input.
-func mapPodDisruptionInput(disruption *schedulingv1alpha3.WorkloadPodGroupDisruptionMode, pathElements []string) workloadbuilder.DisruptionModeInput {
+func mapPodDisruptionInput(disruption *schedulingv1.WorkloadPodGroupDisruptionMode, pathElements []string) workloadbuilder.DisruptionModeInput {
 	if disruption == nil {
 		return workloadbuilder.DisruptionModeInput{}
 	}
@@ -164,11 +164,11 @@ func mapPodDisruptionInput(disruption *schedulingv1alpha3.WorkloadPodGroupDisrup
 }
 
 // mapResourceClaimsInput maps workload resource claims to the workloadbuilder input.
-func mapResourceClaimsInput(claims []schedulingv1alpha3.WorkloadPodGroupResourceClaim, pathElements []string) workloadbuilder.ResourceClaimsInput {
+func mapResourceClaimsInput(claims []schedulingv1.WorkloadPodGroupResourceClaim, pathElements []string) workloadbuilder.ResourceClaimsInput {
 	if len(claims) == 0 {
 		return workloadbuilder.ResourceClaimsInput{}
 	}
-	wlClaims := make([]schedulingv1alpha3.WorkloadPodGroupResourceClaim, len(claims))
+	wlClaims := make([]schedulingv1.WorkloadPodGroupResourceClaim, len(claims))
 	for i := range claims {
 		claims[i].DeepCopyInto(&wlClaims[i])
 	}

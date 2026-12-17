@@ -26,9 +26,9 @@ class IoK8sApiCoreV1TypedLocalObjectReference(BaseModel):
     """
     TypedLocalObjectReference contains enough information to let you locate the typed referenced object inside the same namespace.
     """ # noqa: E501
-    api_group: Optional[StrictStr] = Field(default=None, description="APIGroup is the group for the resource being referenced. If APIGroup is not specified, the specified Kind must be in the core API group. For any other third-party types, APIGroup is required.", alias="apiGroup")
-    kind: StrictStr = Field(description="Kind is the type of resource being referenced")
-    name: StrictStr = Field(description="Name is the name of resource being referenced")
+    api_group: Optional[StrictStr] = Field(default=None, description="apiGroup is the group for the resource being referenced. If APIGroup is not specified, the specified Kind must be in the core API group. For any other third-party types, APIGroup is required.", alias="apiGroup")
+    kind: StrictStr = Field(description="kind is the type of resource being referenced")
+    name: StrictStr = Field(description="name is the name of resource being referenced")
     __properties: ClassVar[List[str]] = ["apiGroup", "kind", "name"]
 
     model_config = ConfigDict(

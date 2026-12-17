@@ -105,14 +105,14 @@ func main() {
 }
 
 const (
-	compositeSchedulingPolicy      = "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingPolicy"
-	compositeBasicSchedulingPolicy = "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy"
-	compositeGangSchedulingPolicy  = "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy"
-	compositeSchedulingConstraints = "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingConstraints"
-	compositeDisruptionMode        = "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupDisruptionMode"
-	compositeSingleDisruptionMode  = "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSingleDisruptionMode"
-	compositeAllDisruptionMode     = "k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupAllDisruptionMode"
-	topologyConstraint             = "k8s.io/api/scheduling/v1alpha3.TopologyConstraint"
+	compositeSchedulingPolicy      = "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingPolicy"
+	compositeBasicSchedulingPolicy = "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupBasicSchedulingPolicy"
+	compositeGangSchedulingPolicy  = "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupGangSchedulingPolicy"
+	compositeSchedulingConstraints = "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingConstraints"
+	compositeDisruptionMode        = "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupDisruptionMode"
+	compositeSingleDisruptionMode  = "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSingleDisruptionMode"
+	compositeAllDisruptionMode     = "k8s.io/api/scheduling/v1.WorkloadCompositePodGroupAllDisruptionMode"
+	topologyConstraint             = "k8s.io/api/scheduling/v1.WorkloadTopologyConstraint"
 )
 
 func addCompositeSchedulingDefinitions(defs spec.Definitions, k8sOpenAPISpec string) {

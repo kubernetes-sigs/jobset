@@ -28,7 +28,7 @@ class IoK8sApimachineryPkgApisMetaV1Condition(BaseModel):
     Condition contains details for one aspect of the current state of this API Resource.
     """ # noqa: E501
     last_transition_time: datetime = Field(description="Time is a wrapper around time.Time which supports correct marshaling to YAML and JSON.  Wrappers are provided for many of the factory methods that the time package offers.", alias="lastTransitionTime")
-    message: StrictStr = Field(description="message is a human readable message indicating details about the transition. This may be an empty string.")
+    message: Optional[StrictStr] = Field(default=None, description="message is a human readable message indicating details about the transition. This may be an empty string.")
     observed_generation: Optional[StrictInt] = Field(default=None, description="observedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date with respect to the current state of the instance.", alias="observedGeneration")
     reason: StrictStr = Field(description="reason contains a programmatic identifier indicating the reason for the condition's last transition. Producers of specific condition types may define expected values and meanings for this field, and whether the values are considered a guaranteed API. The value should be a CamelCase string. This field may not be empty.")
     status: StrictStr = Field(description="status of the condition, one of True, False, Unknown.")

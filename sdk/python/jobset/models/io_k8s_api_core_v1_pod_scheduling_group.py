@@ -26,7 +26,7 @@ class IoK8sApiCoreV1PodSchedulingGroup(BaseModel):
     """
     PodSchedulingGroup identifies the runtime scheduling group instance that a Pod belongs to. The scheduler uses this information to apply workload-aware scheduling semantics. Exactly one field must be specified.
     """ # noqa: E501
-    pod_group_name: Optional[StrictStr] = Field(default=None, description="PodGroupName specifies the name of the standalone PodGroup object that represents the runtime instance of this group. Must be a DNS subdomain.", alias="podGroupName")
+    pod_group_name: Optional[StrictStr] = Field(default=None, description="podGroupName specifies the name of the standalone PodGroup object that represents the runtime instance of this group. Must be a DNS subdomain.", alias="podGroupName")
     __properties: ClassVar[List[str]] = ["podGroupName"]
 
     model_config = ConfigDict(

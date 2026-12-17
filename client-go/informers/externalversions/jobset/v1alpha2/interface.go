@@ -23,7 +23,7 @@ import (
 
 // Interface provides access to all the informers in this group version.
 type Interface interface {
-	// JobSets returns a JobSetInformer.
+	// JobSets returns a TypedJobSetInformer.
 	JobSets() TypedJobSetInformer
 }
 

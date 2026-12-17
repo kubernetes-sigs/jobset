@@ -26,8 +26,8 @@ class IoK8sApiCoreV1ContainerRestartRuleOnExitCodes(BaseModel):
     """
     ContainerRestartRuleOnExitCodes describes the condition for handling an exited container based on its exit codes.
     """ # noqa: E501
-    operator: StrictStr = Field(description="Represents the relationship between the container exit code(s) and the specified values. Possible values are: - In: the requirement is satisfied if the container exit code is in the   set of specified values. - NotIn: the requirement is satisfied if the container exit code is   not in the set of specified values.")
-    values: Optional[List[StrictInt]] = Field(default=None, description="Specifies the set of values to check for container exit codes. At most 255 elements are allowed.")
+    operator: StrictStr = Field(description="operator represents the relationship between the container exit code(s) and the specified values. Possible values are: - In: the requirement is satisfied if the container exit code is in the   set of specified values. - NotIn: the requirement is satisfied if the container exit code is   not in the set of specified values.")
+    values: Optional[List[StrictInt]] = Field(default=None, description="values specifies the set of values to check for container exit codes. At most 255 elements are allowed.")
     __properties: ClassVar[List[str]] = ["operator", "values"]
 
     model_config = ConfigDict(

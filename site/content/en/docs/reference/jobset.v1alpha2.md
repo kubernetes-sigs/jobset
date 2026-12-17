@@ -292,7 +292,7 @@ PodGroup shared across all of the ReplicatedJob's replicas.</p>
     
   
 <tr><td><code>schedulingPolicy</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadpodgroupschedulingpolicy-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupSchedulingPolicy</code></a>
+<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadpodgroupschedulingpolicy-v1-scheduling"><code>k8s.io/api/scheduling/v1.WorkloadPodGroupSchedulingPolicy</code></a>
 </td>
 <td>
    <p>schedulingPolicy defines the scheduling policy (basic or gang) applied to each
@@ -300,7 +300,7 @@ replica of the targeted ReplicatedJobs.</p>
 </td>
 </tr>
 <tr><td><code>schedulingConstraints</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadpodgroupschedulingconstraints-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupSchedulingConstraints</code></a>
+<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadpodgroupschedulingconstraints-v1-scheduling"><code>k8s.io/api/scheduling/v1.WorkloadPodGroupSchedulingConstraints</code></a>
 </td>
 <td>
    <p>schedulingConstraints defines topology constraints applied to each replica of
@@ -308,14 +308,14 @@ the targeted ReplicatedJobs.</p>
 </td>
 </tr>
 <tr><td><code>disruptionMode</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadpodgroupdisruptionmode-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupDisruptionMode</code></a>
+<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadpodgroupdisruptionmode-v1-scheduling"><code>k8s.io/api/scheduling/v1.WorkloadPodGroupDisruptionMode</code></a>
 </td>
 <td>
    <p>disruptionMode defines how pods within a single replica can be disrupted.</p>
 </td>
 </tr>
 <tr><td><code>resourceClaims</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadpodgroupresourceclaim-v1alpha3-scheduling"><code>[]k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupResourceClaim</code></a>
+<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadpodgroupresourceclaim-v1-scheduling"><code>[]k8s.io/api/scheduling/v1.WorkloadPodGroupResourceClaim</code></a>
 </td>
 <td>
    <p>resourceClaims defines claims shared by all pods in each Job's PodGroup.</p>
@@ -371,7 +371,7 @@ sequenced startup.</p>
     
   
 <tr><td><code>schedulingPolicy</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupschedulingpolicy-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingPolicy</code></a>
+<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupschedulingpolicy-v1-scheduling"><code>k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingPolicy</code></a>
 </td>
 <td>
    <p>schedulingPolicy defines the composite-level scheduling policy for the entire JobSet.
@@ -385,7 +385,7 @@ Mutually exclusive with replicatedJobs: see the type-level comment.</p>
 </td>
 </tr>
 <tr><td><code>schedulingConstraints</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupschedulingconstraints-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingConstraints</code></a>
+<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupschedulingconstraints-v1-scheduling"><code>k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingConstraints</code></a>
 </td>
 <td>
    <p>schedulingConstraints defines composite-level topology constraints for the entire JobSet.
@@ -393,7 +393,7 @@ Mutually exclusive with replicatedJobs: see the type-level comment.</p>
 </td>
 </tr>
 <tr><td><code>disruptionMode</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupdisruptionmode-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupDisruptionMode</code></a>
+<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupdisruptionmode-v1-scheduling"><code>k8s.io/api/scheduling/v1.WorkloadCompositePodGroupDisruptionMode</code></a>
 </td>
 <td>
    <p>disruptionMode defines how the entire composite group can be disrupted.
@@ -815,7 +815,7 @@ and the length of each replicatedJobName can not exceed 256 characters.</p>
 </td>
 </tr>
 <tr><td><code>schedulingPolicy</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupschedulingpolicy-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingPolicy</code></a>
+<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupschedulingpolicy-v1-scheduling"><code>k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingPolicy</code></a>
 </td>
 <td>
    <p>schedulingPolicy defines the composite-level scheduling policy (basic or gang) for
@@ -824,7 +824,7 @@ Defaults to Gang when not specified.</p>
 </td>
 </tr>
 <tr><td><code>schedulingConstraints</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupschedulingconstraints-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingConstraints</code></a>
+<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupschedulingconstraints-v1-scheduling"><code>k8s.io/api/scheduling/v1.WorkloadCompositePodGroupSchedulingConstraints</code></a>
 </td>
 <td>
    <p>schedulingConstraints defines composite-level topology constraints for the targeted
@@ -832,7 +832,7 @@ ReplicatedJobs' pods.</p>
 </td>
 </tr>
 <tr><td><code>disruptionMode</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupdisruptionmode-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupDisruptionMode</code></a>
+<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupdisruptionmode-v1-scheduling"><code>k8s.io/api/scheduling/v1.WorkloadCompositePodGroupDisruptionMode</code></a>
 </td>
 <td>
    <p>disruptionMode defines how pods within the targeted ReplicatedJobs can be disrupted.</p>

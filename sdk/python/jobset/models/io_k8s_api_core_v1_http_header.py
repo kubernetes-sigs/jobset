@@ -26,8 +26,8 @@ class IoK8sApiCoreV1HTTPHeader(BaseModel):
     """
     HTTPHeader describes a custom header to be used in HTTP probes
     """ # noqa: E501
-    name: StrictStr = Field(description="The header field name. This will be canonicalized upon output, so case-variant names will be understood as the same header.")
-    value: StrictStr = Field(description="The header field value")
+    name: StrictStr = Field(description="name is the header field name. This will be canonicalized upon output, so case-variant names will be understood as the same header.")
+    value: StrictStr = Field(description="value is the header field value")
     __properties: ClassVar[List[str]] = ["name", "value"]
 
     model_config = ConfigDict(

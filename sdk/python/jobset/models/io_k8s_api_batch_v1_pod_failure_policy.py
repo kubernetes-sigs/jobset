@@ -18,7 +18,7 @@ import re  # noqa: F401
 import json
 
 from pydantic import BaseModel, ConfigDict, Field
-from typing import Any, ClassVar, Dict, List
+from typing import Any, ClassVar, Dict, List, Optional
 from jobset.models.io_k8s_api_batch_v1_pod_failure_policy_rule import IoK8sApiBatchV1PodFailurePolicyRule
 from typing import Optional, Set
 from typing_extensions import Self
@@ -27,7 +27,7 @@ class IoK8sApiBatchV1PodFailurePolicy(BaseModel):
     """
     PodFailurePolicy describes how failed pods influence the backoffLimit.
     """ # noqa: E501
-    rules: List[IoK8sApiBatchV1PodFailurePolicyRule] = Field(description="A list of pod failure policy rules. The rules are evaluated in order. Once a rule matches a Pod failure, the remaining of the rules are ignored. When no rule matches the Pod failure, the default handling applies - the counter of pod failures is incremented and it is checked against the backoffLimit. At most 20 elements are allowed.")
+    rules: Optional[List[IoK8sApiBatchV1PodFailurePolicyRule]] = Field(default=None, description="rules is a list of pod failure policy rules. The rules are evaluated in order. Once a rule matches a Pod failure, the remaining of the rules are ignored. When no rule matches the Pod failure, the default handling applies - the counter of pod failures is incremented and it is checked against the backoffLimit. At most 20 elements are allowed.")
     __properties: ClassVar[List[str]] = ["rules"]
 
     model_config = ConfigDict(
