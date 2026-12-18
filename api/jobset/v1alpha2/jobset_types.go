@@ -315,7 +315,8 @@ type ReplicatedJobStatus struct {
 	Failed int32 `json:"failed"`
 
 	// active is the number of child Jobs with at least 1 pod in a running or pending state
-	// which are not marked for deletion.
+	// which are not marked for deletion, plus any child Jobs from a previous restart attempt
+	// that still have active or terminating pods.
 	Active int32 `json:"active"`
 
 	// suspended is the number of child Jobs which are in a suspended state.

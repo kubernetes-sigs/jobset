@@ -354,7 +354,7 @@ func (r *JobSetReconciler) reconcile(ctx context.Context, js *jobset.JobSet, upd
 	// Handle suspending a jobset or resuming a suspended jobset.
 	jobsetSuspended := jobSetSuspended(js)
 	if jobsetSuspended {
-		if err := r.suspendJobs(ctx, js, ownedJobs.active, updateStatusOpts); err != nil {
+		if err := r.suspendJobs(ctx, js, ownedJobs, updateStatusOpts); err != nil {
 			log.Error(err, "suspending jobset")
 			return ctrl.Result{}, err
 		}
@@ -601,15 +601,24 @@ func (r *JobSetReconciler) calculateReplicatedJobStatuses(ctx context.Context, j
 		}
 	}
 
-	// Calculate jobsReady for each Replicated Job
-	for _, job := range jobs.active {
+	statusCounts := func(job *batchv1.Job) map[string]int32 {
 		if job.Labels == nil || job.Labels[jobset.ReplicatedJobNameKey] == "" {
 			log.Error(nil, fmt.Sprintf("job %s missing ReplicatedJobName label, can't update status", job.Name))
-			continue
+			return nil
 		}
 		replicatedJobName := job.Labels[jobset.ReplicatedJobNameKey]
-		if replicatedJobsReady[replicatedJobName] == nil {
+		counts := replicatedJobsReady[replicatedJobName]
+		if counts == nil {
 			log.Error(nil, fmt.Sprintf("job %s has ReplicatedJobName %s that is not part of JobSet", job.Name, replicatedJobName))
+			return nil
+		}
+		return counts
+	}
+
+	// Calculate jobsReady for each Replicated Job
+	for _, job := range jobs.active {
+		counts := statusCounts(job)
+		if counts == nil {
 			continue
 		}
 		ready := ptr.Deref(job.Status.Ready, 0)
@@ -619,42 +628,36 @@ func (r *JobSetReconciler) calculateReplicatedJobStatuses(ctx context.Context, j
 			podsCount = *job.Spec.Completions
 		}
 		if job.Status.Succeeded+ready >= podsCount {
-			replicatedJobsReady[replicatedJobName]["ready"]++
+			counts["ready"]++
 		}
 		if job.Status.Active > 0 {
-			replicatedJobsReady[replicatedJobName]["active"]++
+			counts["active"]++
 		}
 		if jobSuspended(job) {
-			replicatedJobsReady[replicatedJobName]["suspended"]++
+			counts["suspended"]++
 		}
 	}
 
 	// Calculate succeededJobs
 	for _, job := range jobs.successful {
-		if job.Labels == nil || job.Labels[jobset.ReplicatedJobNameKey] == "" {
-			log.Error(nil, fmt.Sprintf("job %s missing ReplicatedJobName label, can't update status", job.Name))
-			continue
+		if counts := statusCounts(job); counts != nil {
+			counts["succeeded"]++
 		}
-		replicatedJobName := job.Labels[jobset.ReplicatedJobNameKey]
-		if replicatedJobsReady[replicatedJobName] == nil {
-			log.Error(nil, fmt.Sprintf("job %s has ReplicatedJobName %s that is not part of JobSet", job.Name, replicatedJobName))
-			continue
-		}
-		replicatedJobsReady[replicatedJobName]["succeeded"]++
 	}
 
 	// Calculate failedJobs
 	for _, job := range jobs.failed {
-		if job.Labels == nil || job.Labels[jobset.ReplicatedJobNameKey] == "" {
-			log.Error(nil, fmt.Sprintf("job %s missing ReplicatedJobName label, can't update status", job.Name))
-			continue
+		if counts := statusCounts(job); counts != nil {
+			counts["failed"]++
 		}
-		replicatedJobName := job.Labels[jobset.ReplicatedJobNameKey]
-		if replicatedJobsReady[replicatedJobName] == nil {
-			log.Error(nil, fmt.Sprintf("job %s has ReplicatedJobName %s that is not part of JobSet", job.Name, replicatedJobName))
-			continue
+	}
+
+	// Count previous-restart Jobs that still have active or terminating pods so Active does not
+	// drop to 0 while foreground deletion is still draining pods from a prior restart attempt.
+	for _, job := range jobs.previous {
+		if counts := statusCounts(job); counts != nil && (job.Status.Active > 0 || ptr.Deref(job.Status.Terminating, 0) > 0) {
+			counts["active"]++
 		}
-		replicatedJobsReady[replicatedJobName]["failed"]++
 	}
 
 	// Calculate ReplicatedJobsStatus
@@ -690,8 +693,8 @@ func (r *JobSetReconciler) calculateReplicatedJobStatuses(ctx context.Context, j
 	return rjStatus
 }
 
-func (r *JobSetReconciler) suspendJobs(ctx context.Context, js *jobset.JobSet, activeJobs []*batchv1.Job, updateStatusOpts *statusUpdateOpts) error {
-	for _, job := range activeJobs {
+func (r *JobSetReconciler) suspendJobs(ctx context.Context, js *jobset.JobSet, ownedJobs *childJobs, updateStatusOpts *statusUpdateOpts) error {
+	for _, job := range ownedJobs.active {
 		if !jobSuspended(job) {
 			job.Spec.Suspend = ptr.To(true)
 			if err := r.Update(ctx, job); err != nil {
@@ -699,7 +702,9 @@ func (r *JobSetReconciler) suspendJobs(ctx context.Context, js *jobset.JobSet, a
 			}
 		}
 	}
-	setJobSetSuspendedCondition(js, updateStatusOpts)
+	if len(ownedJobs.previous) == 0 {
+		setJobSetSuspendedCondition(js, updateStatusOpts)
+	}
 	return nil
 }
 

@@ -906,7 +906,8 @@ of job.spec.parallelism and job.spec.completions).</p>
 </td>
 <td>
    <p>active is the number of child Jobs with at least 1 pod in a running or pending state
-which are not marked for deletion.</p>
+which are not marked for deletion, plus any child Jobs from a previous restart attempt
+that still have active or terminating pods.</p>
 </td>
 </tr>
 <tr><td><code>suspended</code> <B>[Required]</B><br/>

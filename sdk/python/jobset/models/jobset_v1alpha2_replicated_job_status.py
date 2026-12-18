@@ -26,7 +26,7 @@ class JobsetV1alpha2ReplicatedJobStatus(BaseModel):
     """
     ReplicatedJobStatus defines the observed ReplicatedJobs Readiness.
     """ # noqa: E501
-    active: StrictInt = Field(description="active is the number of child Jobs with at least 1 pod in a running or pending state which are not marked for deletion.")
+    active: StrictInt = Field(description="active is the number of child Jobs with at least 1 pod in a running or pending state which are not marked for deletion, plus any child Jobs from a previous restart attempt that still have active or terminating pods.")
     failed: StrictInt = Field(description="failed is the number of failed child Jobs.")
     job_restarts: Optional[List[StrictInt]] = Field(default=None, description="jobRestarts tracks the number of times the Jobs have been individually restarted. That is, jobRestarts[jobIndex] is the number of times the restart action RestartJob or RestartJobAndIgnoreMaxRestarts have been executed for the Job with index jobIndex and led to its recreation without affecting the other Jobs.", alias="jobRestarts")
     job_restarts_count_towards_max: Optional[List[StrictInt]] = Field(default=None, description="jobRestartsCountTowardsMax tracks the number of times the Jobs have been individually restarted that count towards the maximum allowed number of restarts. That is, jobRestartsCountTowardsMax[jobIndex] is the number of times the restart action RestartJob has been executed for the Job with index jobIndex and led to its recreation without affecting the other Jobs.", alias="jobRestartsCountTowardsMax")
