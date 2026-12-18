@@ -74,7 +74,7 @@ func executeFailurePolicy(ctx context.Context, js *jobset.JobSet, ownedJobs *chi
 	}
 
 	if err := applyFailurePolicyRuleAction(ctx, js, matchingFailedJob, matchingFailurePolicyRule, updateStatusOpts, failurePolicyRuleAction); err != nil {
-		log.Error(err, "applying FailurePolicyRuleAction %v", failurePolicyRuleAction)
+		log.Error(err, "applying FailurePolicyRuleAction", "action", failurePolicyRuleAction)
 		return err
 	}
 
@@ -192,7 +192,17 @@ func failurePolicyRecreateAll(ctx context.Context, js *jobset.JobSet, shouldCoun
 
 	// Increment JobSet global restarts. This will trigger reconciliation and result in deletions
 	// of old jobs not part of the current jobSet run.
+	// Note: the active-deadline .status.startTime is reset by the reconcile loop when it
+	// observes Status.Restarts increase (see resetStartTimeOnGlobalRestart), so it uses the
+	// controller's injectable clock rather than the wall clock here.
 	js.Status.Restarts += 1
+	if features.Enabled(features.ExecutionAttemptsTracking) {
+		if js.Status.ExecutionAttempts == nil {
+			js.Status.ExecutionAttempts = ptr.To(js.Status.Restarts)
+		} else {
+			js.Status.ExecutionAttempts = ptr.To(*js.Status.ExecutionAttempts + 1)
+		}
+	}
 	if shouldCountTowardsMax {
 		js.Status.RestartsCountTowardsMax += 1
 	}
@@ -223,7 +233,8 @@ var failJobSetActionApplier failurePolicyActionApplier = func(ctx context.Contex
 
 // restartJobSetActionApplier applies the RestartJobSet FailurePolicyAction
 var restartJobSetActionApplier failurePolicyActionApplier = func(ctx context.Context, js *jobset.JobSet, matchingFailedJob *batchv1.Job, rule *jobset.FailurePolicyRule, updateStatusOpts *statusUpdateOpts) error {
-	if (features.Enabled(features.RestartJob) && totalRestartsCountTowardsMax(js) >= js.Spec.FailurePolicy.MaxRestarts) || (js.Status.RestartsCountTowardsMax >= js.Spec.FailurePolicy.MaxRestarts) {
+	if (features.Enabled(features.RestartJob) && totalRestartsCountTowardsMax(js) >= js.Spec.FailurePolicy.MaxRestarts) ||
+		(js.Status.RestartsCountTowardsMax+inPlaceRestartsCountTowardsMax(js) >= js.Spec.FailurePolicy.MaxRestarts) {
 		failureBaseMessage := constants.ReachedMaxRestartsMessage
 		failureMessage := messageWithFirstFailedJob(failureBaseMessage, matchingFailedJob.Name)
 
@@ -543,8 +554,39 @@ func sumJobRestartsCountTowardsMax(js *jobset.JobSet) int32 {
 	return total
 }
 
-// totalRestartsCountTowardsMax calculates the total number of restarts that count towards the max, including both global and individual job restarts.
-// That is, this is equal to the total number of times the restart actions RestartJobSet and RestartJob have been applied.
+// sumJobRestarts calculates the sum of all individual job restarts across all replicated jobs.
+func sumJobRestarts(js *jobset.JobSet) int32 {
+	var total int32
+	for _, rjs := range js.Status.ReplicatedJobsStatus {
+		for _, r := range rjs.JobRestarts {
+			total += r
+		}
+	}
+	return total
+}
+
+// inPlaceRestartsCountTowardsMax returns the number of in-place restarts of a JobSet using the
+// InPlaceRestart strategy. All in-place restarts count towards max restarts.
+//
+// The current in-place restart attempt is never reset: Pods recreated by a JobSet or Job restart
+// start at the next attempt, so every recreation also uses up one attempt. Those are subtracted
+// here because they are already tracked by the restart counters.
+//
+// Restarts are counted as soon as a recreation is triggered, while the current in-place restart
+// attempt only catches up once the recreated Pods are in sync. While it lags behind, earlier
+// in-place restarts are offset by the pending recreation, so the result is only a lower bound and
+// is clamped at zero.
+func inPlaceRestartsCountTowardsMax(js *jobset.JobSet) int32 {
+	if !isInPlaceRestartStrategy(js) || js.Status.CurrentInPlaceRestartAttempt == nil {
+		return 0
+	}
+	return max(0, *js.Status.CurrentInPlaceRestartAttempt-js.Status.Restarts-sumJobRestarts(js))
+}
+
+// totalRestartsCountTowardsMax calculates the total number of restarts that count towards the max, including global, individual job
+// and in-place restarts.
+// That is, this is equal to the number of times the restart actions RestartJobSet and RestartJob have been applied plus the number
+// of in-place restarts.
 func totalRestartsCountTowardsMax(js *jobset.JobSet) int32 {
-	return js.Status.RestartsCountTowardsMax + sumJobRestartsCountTowardsMax(js)
+	return js.Status.RestartsCountTowardsMax + sumJobRestartsCountTowardsMax(js) + inPlaceRestartsCountTowardsMax(js)
 }

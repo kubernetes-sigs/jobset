@@ -36,6 +36,7 @@ const (
 	// owner: @kannon92
 	//
 	// Enables TLSOptions for TLSMinVersion and CipherSuites for JobSet servers.
+	// Graduated to GA; locked to its default (enabled).
 	TLSOptions featuregate.Feature = "TLSOptions"
 
 	// owner: @GiuseppeTT
@@ -52,26 +53,66 @@ const (
 	// ElasticJobSet enables the mutation of parallelism and completions for ReplicatedJobs
 	// to support dynamic horizontal pod-level scaling.
 	ElasticJobSet featuregate.Feature = "ElasticJobSet"
+
+	// owner: @jianqiaol
+	// kep: https://github.com/kubernetes-sigs/jobset/blob/main/keps/1282-execution-attempts/README.md
+	//
+	// Enables tracking and propagating JobSet execution attempts as a monotonic counter.
+	ExecutionAttemptsTracking featuregate.Feature = "ExecutionAttemptsTracking"
+
+	// owner: @yindia
+	// kep: https://github.com/kubernetes-sigs/jobset/blob/main/keps/1186-active-deadline-seconds/README.md
+	//
+	// Enables enforcement of the JobSet-level spec.activeDeadlineSeconds, which bounds the
+	// continuous active runtime of a JobSet before the controller marks it Failed and deletes
+	// its active Jobs. The .status.startTime field is only maintained while this gate is
+	// enabled; when the gate is off the controller clears any existing value.
+	JobSetActiveDeadlineSeconds featuregate.Feature = "JobSetActiveDeadlineSeconds"
+
+	// owner: @kehannon
+	// kep: https://github.com/kubernetes-sigs/jobset/blob/main/keps/969-WAS-integration/README.md
+	//
+	// JobSetWorkloadAwareSchedulingAPI enables integration with Workload-Aware Scheduling (WAS)
+	// building blocks from scheduling.k8s.io, allowing users to configure gang scheduling,
+	// topology constraints, and disruption policies on JobSets.
+	JobSetWorkloadAwareSchedulingAPI featuregate.Feature = "JobSetWorkloadAwareSchedulingAPI"
+
+	// owner: @kannon92
+	//
+	// MutablePodResourcesForSuspendedJobSets enables mutation of container/initContainer resource
+	// requests/limits and claim references on a ReplicatedJob's pod template while the JobSet is suspended (or
+	// getting suspended), so that integrators (e.g., Kueue/DWS) can right-size Pods before
+	// the JobSet is resumed. This relies on the Kubernetes `MutablePodResourcesForSuspendedJobs`
+	// feature gate, which was introduced as alpha (disabled by default) in Kubernetes 1.35.
+	MutablePodResourcesForSuspendedJobSets featuregate.Feature = "MutablePodResourcesForSuspendedJobSets"
 )
 
 func init() {
 	runtime.Must(utilfeature.DefaultMutableFeatureGate.Add(defaultFeatureGates))
 }
 
-// defaultFeatureGates consists of all known Jobset-specific feature keys.
+// defaultFeatureGates consists of all known JobSet-specific feature keys.
 // To add a new feature, define a key for it above and add it here. The features will be
-// available throughout Jobset binaries.
+// available throughout JobSet binaries.
 //
 // Entries are separated from each other with blank lines to avoid sweeping gofmt changes
 // when adding or removing one entry.
 var defaultFeatureGates = map[featuregate.Feature]featuregate.FeatureSpec{
 	InPlaceRestart: {Default: false, PreRelease: featuregate.Alpha},
 
-	TLSOptions: {Default: true, PreRelease: featuregate.Beta},
+	TLSOptions: {Default: true, PreRelease: featuregate.GA, LockToDefault: true},
 
 	RestartJob: {Default: false, PreRelease: featuregate.Alpha},
 
 	ElasticJobSet: {Default: false, PreRelease: featuregate.Alpha},
+
+	ExecutionAttemptsTracking: {Default: false, PreRelease: featuregate.Alpha},
+
+	JobSetActiveDeadlineSeconds: {Default: false, PreRelease: featuregate.Alpha},
+
+	JobSetWorkloadAwareSchedulingAPI: {Default: false, PreRelease: featuregate.Alpha},
+
+	MutablePodResourcesForSuspendedJobSets: {Default: false, PreRelease: featuregate.Alpha},
 }
 
 func SetFeatureGateDuringTest(tb testing.TB, f featuregate.Feature, value bool) {

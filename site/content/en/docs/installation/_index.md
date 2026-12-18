@@ -3,12 +3,13 @@ title: "Installation"
 linkTitle: "Installation"
 weight: 2
 description: >
-  Installing Jobset to a Kubernetes Cluster
+  Installing JobSet to a Kubernetes Cluster
 ---
 
 <!-- toc -->
 - [Before you begin](#before-you-begin)
 - [Install a released version](#install-a-released-version)
+- [Customize Your Installation](#customize-your-installation)
   - [Uninstall](#uninstall)
 - [Install the latest development version](#install-the-latest-development-version)
   - [Uninstall](#uninstall-1)
@@ -44,7 +45,7 @@ machine type for your nodes.**
 
 # Install a released version
 
-To install a released version of Jobset in your cluster, run the following command:
+To install a released version of JobSet in your cluster, run the following command:
 
 ```shell
 VERSION={{< param "version" >}}
@@ -54,7 +55,10 @@ kubectl apply --server-side -f https://github.com/kubernetes-sigs/jobset/release
 To install a released version of JobSet in your cluster using Helm, run the following command:
 
 ```shell
-helm install jobset oci://registry.k8s.io/jobset/charts/jobset --version ${VERSION#v} --create-namespace --namespace=jobset-system
+VERSION={{< param "version" >}}
+helm install jobset oci://registry.k8s.io/jobset/charts/jobset \
+  --version "${VERSION#v}" \
+  --namespace jobset-system --create-namespace
 ```
 
 For more HELM configurations options, follow the [instructions](https://github.com/kubernetes-sigs/jobset/tree/main/charts/jobset).
@@ -74,42 +78,35 @@ can be scraped without performing this step.
 
 ## Customize Your Installation
 
-You can customize the installation according to your requirements using [kustomize](https://kustomize.io/).
+Use Kustomize to customize the controller Deployment in a released JobSet manifest. This example sets CPU and memory requests and limits for the manager container.
 
-For instance, if you need to modify the resource allocations for a specific deployment, follow these steps:
-
-### Step 1: Set Up Your Kustomization Environment
-
-Start by creating a directory for your Kustomize configuration and navigate into it:
-
-```shell
-mkdir kustomize-jobset
-cd kustomize-jobset
-```
-
-### Step 2: Download the Remote Manifest
-
-Retrieve the remote manifest file specifying the version you need:
+Create a directory and download the manifest for the release you want to install.
 
 ```shell
 VERSION={{< param "version" >}}
-curl -LO https://github.com/kubernetes-sigs/jobset/releases/download/$VERSION/manifests.yaml
+mkdir -p kustomize-jobset
+cd kustomize-jobset
+curl --fail --location --output manifests.yaml \
+  "https://github.com/kubernetes-sigs/jobset/releases/download/${VERSION}/manifests.yaml"
 ```
 
-### Step 3: Create a kustomization.yaml File
-
-Create a kustomization.yaml file that references the downloaded manifest:
+Reference the release manifest and the resource patch in `kustomization.yaml`.
 
 ```shell
+cat > kustomization.yaml <<'EOF'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
 resources:
   - manifests.yaml
+patches:
+  - path: resource_patch.yaml
+EOF
 ```
 
-### Step 4: Define Your Resource Adjustments
-
-Create a resource_patch.yaml file to specify your desired resource adjustments for the deployment. For example, to update the jobset-controller-manager:
+Create `resource_patch.yaml` with the resource settings for the manager container.
 
 ```shell
+cat > resource_patch.yaml <<'EOF'
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -119,34 +116,22 @@ spec:
   template:
     spec:
       containers:
-      - name: manager
-        resources:
-          requests:
-            cpu: "1"      
-            memory: "256Mi"  
-          limits:
-            cpu: "4"      
-            memory: "1Gi"  
+        - name: manager
+          resources:
+            requests:
+              cpu: "1"
+              memory: "256Mi"
+            limits:
+              cpu: "4"
+              memory: "1Gi"
+EOF
 ```
 
-### Step 5: Include the Patch in Your Kustomization
-
-
-Add the resource_patch.yaml file to your kustomization.yaml to apply the patch:
+Apply the customized manifests from the same directory. Server-side apply avoids storing the JobSet CRD in the last-applied configuration annotation, which has a size limit.
 
 ```shell
-resources:
-  - manifests.yaml
-patches:
-  - path: resource_patch.yaml
-```
-
-### Step 5: Include the Patch in Your Kustomization
-
-Apply the configuration to your Kubernetes cluster using Kustomize and kubectl:
-
-```shell
-kubectl apply -k .
+kubectl apply --server-side -k .
+kubectl rollout status deployment/jobset-controller-manager --namespace jobset-system --timeout=2m
 ```
 
 ## Uninstall
@@ -214,7 +199,7 @@ helm uninstall jobset --namespace jobset-system
 
 # Install the latest development version
 
-To install the latest development version of Jobset in your cluster, run the
+To install the latest development version of JobSet in your cluster, run the
 following command:
 
 ```shell
@@ -245,7 +230,7 @@ kubectl delete -k github.com/kubernetes-sigs/jobset/config/default
 
 # Build and install from source
 
-To build Jobset from source and install Jobset in your cluster, run the following
+To build JobSet from source and install JobSet in your cluster, run the following
 commands:
 
 ```sh

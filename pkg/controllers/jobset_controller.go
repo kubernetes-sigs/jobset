@@ -23,17 +23,22 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"k8s.io/utils/clock"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
@@ -103,6 +108,8 @@ func NewJobSetReconciler(client client.Client, scheme *runtime.Scheme, record ev
 //+kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=batch,resources=jobs/status,verbs=get;patch;update
 //+kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
+//+kubebuilder:rbac:groups=scheduling.k8s.io,resources=workloads,verbs=get;list;watch;create;update;patch;delete
+//+kubebuilder:rbac:groups=scheduling.k8s.io,resources=podgroups,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=core,resources=persistentvolumeclaims,verbs=get;list;watch;create
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
@@ -143,6 +150,21 @@ func (r *JobSetReconciler) reconcile(ctx context.Context, js *jobset.JobSet, upd
 	// for why a JobSet would not be controlled by the default JobSet controller.
 	if manager := managedByExternalController(js); manager != nil {
 		log.V(5).Info("Skipping JobSet managed by a different controller", "managed-by", manager)
+		// The built-in controller does not manage child Jobs or status for externally
+		// managed JobSets. It still honors the TTL policy so that, once the external
+		// controller has written a terminal condition and the configured TTL expires,
+		// the JobSet CR is cleaned up. A JobSet without a TTL keeps the current
+		// behavior of being retained indefinitely.
+		if jobSetFinished(js) {
+			requeueAfter, err := executeTTLAfterFinishedPolicy(ctx, r.Client, r.clock, js)
+			if err != nil {
+				log.Error(err, "executing ttl after finished policy for externally managed jobset")
+				return ctrl.Result{}, err
+			}
+			if requeueAfter > 0 {
+				return ctrl.Result{RequeueAfter: requeueAfter}, nil
+			}
+		}
 		return ctrl.Result{}, nil
 	}
 
@@ -159,11 +181,18 @@ func (r *JobSetReconciler) reconcile(ctx context.Context, js *jobset.JobSet, upd
 	rjobStatuses := r.calculateReplicatedJobStatuses(ctx, js, ownedJobs)
 	updateReplicatedJobsStatuses(js, rjobStatuses, updateStatusOpts)
 
-	// If JobSet is already completed or failed, clean up active child jobs and requeue if TTLSecondsAfterFinished is set.
+	// If JobSet is already completed or failed, clean up active child jobs,
+	// remove any scheduling objects, and requeue if TTLSecondsAfterFinished is set.
 	if jobSetFinished(js) {
 		if err := r.deleteJobs(ctx, ownedJobs.active); err != nil {
 			log.Error(err, "deleting jobs")
 			return ctrl.Result{}, err
+		}
+		if features.Enabled(features.JobSetWorkloadAwareSchedulingAPI) && js.Spec.Scheduling != nil {
+			if err := r.deleteSchedulingObjects(ctx, js); err != nil {
+				log.Error(err, "deleting scheduling objects for finished JobSet")
+				return ctrl.Result{}, err
+			}
 		}
 		requeueAfter, err := executeTTLAfterFinishedPolicy(ctx, r.Client, r.clock, js)
 		if err != nil {
@@ -186,16 +215,53 @@ func (r *JobSetReconciler) reconcile(ctx context.Context, js *jobset.JobSet, upd
 		setRestartingConditionFalse(js, constants.RestartingJobSetReasonJobsReady, constants.RestartingJobSetReasonJobsReadyMessage, updateStatusOpts)
 	}
 
-	// If any jobs have failed, execute the JobSet failure policy (if any).
-	if len(ownedJobs.failed) > 0 {
-		if err := executeFailurePolicy(ctx, js, ownedJobs, updateStatusOpts); err != nil {
-			log.Error(err, "executing failure policy")
+	// Maintain .status.startTime (the JobSet active-start time and the anchor for
+	// spec.activeDeadlineSeconds). Self-gated: while the feature gate is off it clears
+	// any existing startTime, so a JobSet carries no active-deadline status side
+	// effects when disabled and a stale timestamp can't be enforced on re-enable.
+	r.syncActiveDeadlineStartTime(js, updateStatusOpts)
+
+	// deadlineRequeueAfter wakes the controller exactly at the active deadline.
+	// It stays 0 (no extra requeue) unless the feature is enabled and armed.
+	var deadlineRequeueAfter time.Duration
+
+	// Decide policy ordering from a pure, side-effect-free check so nothing reorders
+	// until the deadline has actually expired. Only an armed, expired deadline flips
+	// to the success -> deadline ordering; every other case (gate off, no deadline,
+	// or a live deadline) keeps the original failure -> success ordering, so merely
+	// setting a not-yet-expired deadline never changes the terminal outcome.
+	deadlineArmed, deadlineRemaining := r.activeDeadlineRemaining(js)
+	if deadlineArmed && deadlineRemaining <= 0 {
+		// Success still beats an expired deadline, so a completed JobSet wins.
+		if len(ownedJobs.successful) > 0 {
+			if completed := executeSuccessPolicy(js, ownedJobs, updateStatusOpts); completed {
+				return ctrl.Result{}, nil
+			}
+		}
+		// Otherwise fail with DeadlineExceeded (deleting active Jobs first) instead of
+		// running the failure policy, which could restart and reset the deadline.
+		if err := r.failJobSetOnActiveDeadline(ctx, js, ownedJobs, updateStatusOpts); err != nil {
+			log.Error(err, "failing JobSet on active deadline")
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{}, nil
 	}
+	// Armed but not expired: requeue to wake exactly at expiry.
+	deadlineRequeueAfter = deadlineRemaining
 
-	// If any jobs have succeeded, execute the JobSet success policy.
+	// Original failure -> success ordering, unchanged for JobSets that do not use the
+	// feature and for deadline JobSets that have not yet expired.
+	if len(ownedJobs.failed) > 0 {
+		restartsBefore := js.Status.Restarts
+		if err := executeFailurePolicy(ctx, js, ownedJobs, updateStatusOpts); err != nil {
+			log.Error(err, "executing failure policy")
+			return ctrl.Result{}, err
+		}
+		// A global restart (Status.Restarts bumped) begins a fresh run, so reset the
+		// active-deadline timer. Self-gated: a no-op while the feature gate is off.
+		r.resetStartTimeOnGlobalRestart(js, restartsBefore, updateStatusOpts)
+		return ctrl.Result{}, nil
+	}
 	if len(ownedJobs.successful) > 0 {
 		if completed := executeSuccessPolicy(js, ownedJobs, updateStatusOpts); completed {
 			return ctrl.Result{}, nil
@@ -216,12 +282,67 @@ func (r *JobSetReconciler) reconcile(ctx context.Context, js *jobset.JobSet, upd
 		}
 	}
 
+	// Reconcile Workload-Aware Scheduling objects if scheduling is configured.
+	// When the JobSet is suspended, delete any existing scheduling objects so that
+	// the scheduler releases all resource claims. They are recreated on resume.
+	if features.Enabled(features.JobSetWorkloadAwareSchedulingAPI) && js.Spec.Scheduling != nil {
+		if jobSetSuspended(js) {
+			if err := r.deleteSchedulingObjects(ctx, js); err != nil {
+				log.Error(err, "deleting scheduling objects for suspended JobSet")
+				r.Record.Eventf(js, nil, corev1.EventTypeWarning, constants.SchedulingObjectsReconcileFailedReason, "Reconciling", err.Error())
+				return ctrl.Result{}, err
+			}
+		} else {
+			if err := r.reconcileSchedulingObjects(ctx, js); err != nil {
+				log.Error(err, "reconciling scheduling objects")
+				// Surface the failure on the JobSet so it is visible in
+				// `kubectl describe jobset`; otherwise the blocked Job creation is
+				// only logged in the controller.
+				r.Record.Eventf(js, nil, corev1.EventTypeWarning, constants.SchedulingObjectsReconcileFailedReason, "Reconciling", err.Error())
+				return ctrl.Result{}, err
+			}
+			// On spec drift, reconcileSchedulingObjects deletes the stale scheduling
+			// objects and relies on the owned-object watch to requeue a reconcile that
+			// recreates them. Don't create child Jobs until the Workload exists again,
+			// or the Jobs would reference PodGroups that no longer exist.
+			ready, err := r.schedulingObjectsReady(ctx, js)
+			if err != nil {
+				log.Error(err, "checking scheduling objects readiness")
+				r.Record.Eventf(js, nil, corev1.EventTypeWarning, constants.SchedulingObjectsReconcileFailedReason, "Reconciling", err.Error())
+				return ctrl.Result{}, err
+			}
+			if !ready {
+				return ctrl.Result{}, nil
+			}
+		}
+	}
+
+	// Scheduling is mutable while a JobSet is suspended, but Job pod templates
+	// are immutable. If the resumed Jobs still reference the previous scheduling
+	// configuration, delete them now so the next reconciliation recreates them
+	// with the new Workload/PodGroup mapping.
+	if features.Enabled(features.JobSetWorkloadAwareSchedulingAPI) && js.Spec.Scheduling != nil &&
+		!jobSetSuspended(js) && schedulingJobsNeedRecreation(js, ownedJobs.active) {
+		if err := r.deleteJobs(ctx, ownedJobs.active); err != nil {
+			log.Error(err, "deleting jobs with stale scheduling configuration")
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{}, nil
+	}
+
 	// Opportunistically patch existing active jobs for pod-level scaling
 	if features.Enabled(features.ElasticJobSet) {
 		if err := r.syncJobScaling(ctx, js, ownedJobs.active); err != nil {
 			log.Error(err, "syncing job scaling")
 			return ctrl.Result{}, err
 		}
+	}
+
+	if err := r.syncExecutionAttempts(ctx, js, ownedJobs, updateStatusOpts); err != nil {
+		if !apierrors.IsConflict(err) {
+			log.Error(err, "syncing execution attempts")
+		}
+		return ctrl.Result{}, err
 	}
 
 	// If job has not failed or succeeded, reconcile the state of the replicatedJobs.
@@ -260,7 +381,10 @@ func (r *JobSetReconciler) reconcile(ctx context.Context, js *jobset.JobSet, upd
 		}
 	}
 
-	return ctrl.Result{}, nil
+	// Requeue at the active deadline so a wedged JobSet (which produces no child
+	// events) is still failed at expiry. deadlineRequeueAfter is 0 when the deadline
+	// is unset, disabled, or the JobSet is suspended, which leaves behavior unchanged.
+	return ctrl.Result{RequeueAfter: deadlineRequeueAfter}, nil
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -269,6 +393,13 @@ func (r *JobSetReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&jobset.JobSet{}).
 		Owns(&batchv1.Job{}).
 		Owns(&corev1.Service{})
+
+	// Watch scheduling resources if WAS feature is enabled.
+	if features.Enabled(features.JobSetWorkloadAwareSchedulingAPI) {
+		controllerBuilder = controllerBuilder.
+			Owns(&schedulingv1beta1.Workload{}).
+			Owns(&schedulingv1beta1.PodGroup{})
+	}
 
 	// Watch Pods if in-place restart feature is enabled.
 	// This triggers the JobSet controller to reconcile when an associated Pod is created / modified / deleted.
@@ -572,6 +703,100 @@ func (r *JobSetReconciler) suspendJobs(ctx context.Context, js *jobset.JobSet, a
 	return nil
 }
 
+// syncExecutionAttempts handles initial setup and resume increments for ExecutionAttempts.
+func (r *JobSetReconciler) syncExecutionAttempts(ctx context.Context, js *jobset.JobSet, ownedJobs *childJobs, updateStatusOpts *statusUpdateOpts) error {
+	if !features.Enabled(features.ExecutionAttemptsTracking) {
+		return nil
+	}
+
+	// jobSetSuspended(js) checks the current desired state (from Spec.Suspend),
+	// while previouslySuspended checks if the JobSet was previously observed as suspended in status conditions.
+	// This distinction detects the Suspended -> Active (resume) transition.
+	previouslySuspended := apimeta.IsStatusConditionTrue(js.Status.Conditions, string(jobset.JobSetSuspended))
+	isSuspended := jobSetSuspended(js)
+
+	// If the JobSet is currently suspended, do not initialize ExecutionAttempts yet
+	// (allows distinguishing between JobSets created suspended vs suspended after running).
+	if isSuspended {
+		return nil
+	}
+
+	// Not a resume transition (normal running reconcile or newly created unsuspended JobSet).
+	if !previouslySuspended {
+		if js.Status.ExecutionAttempts == nil {
+			js.Status.ExecutionAttempts = ptr.To(js.Status.Restarts)
+			updateStatusOpts.shouldUpdate = true
+		}
+		return nil
+	}
+
+	// The JobSet is transitioning from suspended to active (resuming).
+	var updated bool
+	// First resume after upgrade or first resume of a JobSet created suspended.
+	if js.Status.ExecutionAttempts == nil {
+		attempts := js.Status.Restarts
+		if attempts > 0 {
+			attempts++
+		}
+		js.Status.ExecutionAttempts = ptr.To(attempts)
+		updated = true
+	} else {
+		// Determine whether ExecutionAttempts has already been incremented for this resume transition.
+		// If any child job is already unsuspended, or if Status.ExecutionAttempts is already greater
+		// than the attempt recorded on suspended child jobs, it was already incremented (e.g. on a reconcile retry).
+		shouldIncrement := true
+		if len(ownedJobs.active) > 0 {
+			for _, job := range ownedJobs.active {
+				if !jobSuspended(job) {
+					shouldIncrement = false
+					break
+				}
+				val, hasAnnotation := job.Annotations[constants.ExecutionAttemptsKey]
+				if !hasAnnotation {
+					// Child job was created suspended and has never executed with ExecutionAttempts.
+					// Since Status.ExecutionAttempts is already non-nil, it was already initialized
+					// for this resume transition in a prior reconcile attempt.
+					shouldIncrement = false
+					break
+				} else if attempt, err := strconv.Atoi(val); err == nil {
+					if *js.Status.ExecutionAttempts > int32(attempt) {
+						// Status was already incremented and persisted in a prior reconcile attempt.
+						shouldIncrement = false
+						break
+					}
+				}
+			}
+		} else if len(ownedJobs.successful) > 0 || len(ownedJobs.failed) > 0 {
+			// No active jobs exist (e.g. InOrder startup suspended between stages).
+			// Inspect completed jobs to check if Status.ExecutionAttempts was already incremented in a prior reconcile attempt.
+			for _, job := range slices.Concat(ownedJobs.successful, ownedJobs.failed) {
+				val, hasAnnotation := job.Annotations[constants.ExecutionAttemptsKey]
+				if hasAnnotation {
+					if attempt, err := strconv.Atoi(val); err == nil {
+						if *js.Status.ExecutionAttempts > int32(attempt) {
+							shouldIncrement = false
+							break
+						}
+					}
+				}
+			}
+		} else {
+			// No active, successful, or failed jobs exist (e.g. retry of initially suspended JobSet before jobs were created).
+			shouldIncrement = false
+		}
+
+		if shouldIncrement {
+			js.Status.ExecutionAttempts = ptr.To(*js.Status.ExecutionAttempts + 1)
+			updated = true
+		}
+	}
+
+	if updated {
+		return r.Status().Update(ctx, js)
+	}
+	return nil
+}
+
 // resumeJobsIfNecessary iterates through each replicatedJob, resuming any suspended jobs if the JobSet
 // is not suspended.
 func (r *JobSetReconciler) resumeJobsIfNecessary(ctx context.Context, js *jobset.JobSet, activeJobs []*batchv1.Job, replicatedJobStatuses []jobset.ReplicatedJobStatus, updateStatusOpts *statusUpdateOpts) error {
@@ -615,7 +840,7 @@ func (r *JobSetReconciler) resumeJobsIfNecessary(ctx context.Context, js *jobset
 			if !jobSuspended(job) {
 				continue
 			}
-			if err := r.resumeJob(ctx, job, replicatedJobTemplateMap); err != nil {
+			if err := r.resumeJob(ctx, js, job, replicatedJobTemplateMap); err != nil {
 				return err
 			}
 		}
@@ -633,7 +858,7 @@ func (r *JobSetReconciler) resumeJobsIfNecessary(ctx context.Context, js *jobset
 	return nil
 }
 
-func (r *JobSetReconciler) resumeJob(ctx context.Context, job *batchv1.Job, replicatedJobTemplateMap map[string]corev1.PodTemplateSpec) error {
+func (r *JobSetReconciler) resumeJob(ctx context.Context, js *jobset.JobSet, job *batchv1.Job, replicatedJobTemplateMap map[string]corev1.PodTemplateSpec) error {
 	log := ctrl.LoggerFrom(ctx)
 	// Kubernetes validates that a job template is immutable
 	// so if the job has started i.e., startTime != nil), we must set it to nil first.
@@ -647,6 +872,10 @@ func (r *JobSetReconciler) resumeJob(ctx context.Context, job *batchv1.Job, repl
 	// Get name of parent replicated job and use it to look up the pod template.
 	replicatedJobName := job.Labels[jobset.ReplicatedJobNameKey]
 	replicatedJobPodTemplate := replicatedJobTemplateMap[replicatedJobName]
+	// resourcesPropagated records whether any container/initContainer resources were
+	// actually replaced below, so that unrelated update failures are not reported as
+	// resource propagation failures.
+	resourcesPropagated := false
 	if job.Labels != nil && job.Labels[jobset.ReplicatedJobNameKey] != "" {
 		// Certain fields on the Job pod template may be mutated while a JobSet is suspended,
 		// for integration with Kueue. Ensure these updates are propagated to the child Jobs
@@ -676,11 +905,86 @@ func (r *JobSetReconciler) resumeJob(ctx context.Context, job *batchv1.Job, repl
 			addNamespacedJobNodeSelector(job)
 			addTaintToleration(job)
 		}
+
+		if features.Enabled(features.ExecutionAttemptsTracking) {
+			attemptsStr := strconv.Itoa(int(ptr.Deref(js.Status.ExecutionAttempts, 0)))
+			if job.Spec.Template.Annotations == nil {
+				job.Spec.Template.Annotations = make(map[string]string)
+			}
+			job.Spec.Template.Annotations[constants.ExecutionAttemptsKey] = attemptsStr
+
+			if job.Annotations == nil {
+				job.Annotations = make(map[string]string)
+			}
+			job.Annotations[constants.ExecutionAttemptsKey] = attemptsStr
+		}
+
+		// Container/InitContainer resources may also be mutated while the
+		// JobSet is suspended (e.g., by Kueue/DWS for right-sizing). Propagate the latest
+		// values from the ReplicatedJob's pod template to the child Job's containers,
+		// matched by container name, when the Job is resumed.
+		if features.Enabled(features.MutablePodResourcesForSuspendedJobSets) {
+			var containersChanged, initContainersChanged bool
+			job.Spec.Template.Spec.Containers, containersChanged = mergeContainerResources(
+				job.Spec.Template.Spec.Containers,
+				replicatedJobPodTemplate.Spec.Containers,
+			)
+			job.Spec.Template.Spec.InitContainers, initContainersChanged = mergeContainerResources(
+				job.Spec.Template.Spec.InitContainers,
+				replicatedJobPodTemplate.Spec.InitContainers,
+			)
+			resourcesPropagated = containersChanged || initContainersChanged
+		}
 	} else {
 		log.Error(nil, "job missing ReplicatedJobName label")
 	}
 	job.Spec.Suspend = ptr.To(false)
-	return r.Update(ctx, job)
+	if err := r.Update(ctx, job); err != nil {
+		// If container/initContainer resources were mutated while suspended, an Invalid
+		// update here likely means the Kubernetes MutablePodResourcesForSuspendedJobs
+		// feature gate is not enabled on the API server. Surface this via a Warning event
+		// rather than only retrying silently in the reconcile backoff. Routine conflicts or
+		// transient errors do not carry that meaning, so they are not reported.
+		if resourcesPropagated && apierrors.IsInvalid(err) {
+			r.Record.Eventf(js, nil, corev1.EventTypeWarning, constants.FailedResourcePropagationReason, "Reconciling",
+				"Failed to propagate mutated resources to child Job %s: %v. Ensure MutablePodResourcesForSuspendedJobs is enabled on the API server.", job.Name, err)
+		}
+		return err
+	}
+	return nil
+}
+
+// mergeContainerResources returns a copy of jobContainers where each container's
+// Resources are replaced with a deep copy of those of the container with the same
+// name in templateContainers, if one exists. This includes resources.claims references,
+// but does not modify the Pod's resourceClaims. This propagates resource mutations made to the
+// ReplicatedJob's pod template while the JobSet was suspended to the child Job's
+// containers when the Job is resumed.
+//
+// The second return value reports whether any container's resources actually
+// changed, so callers can distinguish a real resource propagation from a no-op.
+func mergeContainerResources(jobContainers, templateContainers []corev1.Container) ([]corev1.Container, bool) {
+	if len(jobContainers) == 0 {
+		return jobContainers, false
+	}
+
+	templateResourcesByName := make(map[string]corev1.ResourceRequirements, len(templateContainers))
+	for _, container := range templateContainers {
+		templateResourcesByName[container.Name] = container.Resources
+	}
+
+	changed := false
+	merged := make([]corev1.Container, len(jobContainers))
+	copy(merged, jobContainers)
+	for i := range merged {
+		if resources, exists := templateResourcesByName[merged[i].Name]; exists {
+			if !apiequality.Semantic.DeepEqual(merged[i].Resources, resources) {
+				changed = true
+			}
+			merged[i].Resources = *resources.DeepCopy()
+		}
+	}
+	return merged, changed
 }
 
 func (r *JobSetReconciler) reconcileReplicatedJobs(ctx context.Context, js *jobset.JobSet, ownedJobs *childJobs, replicatedJobStatuses []jobset.ReplicatedJobStatus, updateStatusOpts *statusUpdateOpts) error {
@@ -787,11 +1091,54 @@ func (r *JobSetReconciler) deleteJobs(ctx context.Context, jobsForDeletion []*ba
 
 // TODO: look into adopting service and updating the selector
 // if it is not matching the job selector.
+// headlessSvcPorts collects the unique container ports declared across all
+// replicatedJobs' pod templates, so service meshes like Istio (which only
+// route to ports declared on the Service) can reach headless service pods.
+// Ports with a zero container port are skipped, an empty protocol defaults to
+// TCP, and entries are deduplicated by port number and protocol. If no
+// container declares a port, this returns nil and the service is created
+// without ports, preserving the previous behavior.
+func headlessSvcPorts(js *jobset.JobSet) []corev1.ServicePort {
+	seen := make(map[string]bool)
+	var ports []corev1.ServicePort
+	for i := range js.Spec.ReplicatedJobs {
+		podSpec := js.Spec.ReplicatedJobs[i].Template.Spec.Template.Spec
+		for c := range podSpec.Containers {
+			for _, p := range podSpec.Containers[c].Ports {
+				if p.ContainerPort == 0 {
+					continue
+				}
+				proto := p.Protocol
+				if proto == "" {
+					proto = corev1.ProtocolTCP
+				}
+				key := fmt.Sprintf("%d/%s", p.ContainerPort, proto)
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				ports = append(ports, corev1.ServicePort{
+					// Name is <transport>-<port> (e.g. tcp-8080) to give each port a
+					// unique, deterministic identifier within the 15 character limit
+					// Kubernetes enforces on port names. This is a naming scheme only;
+					// meshes select L7 protocols via the name prefix (http-/grpc-/...)
+					// or appProtocol, which this does not set.
+					Name:       fmt.Sprintf("%s-%d", strings.ToLower(string(proto)), p.ContainerPort),
+					Port:       p.ContainerPort,
+					TargetPort: intstr.FromInt32(p.ContainerPort),
+					Protocol:   proto,
+				})
+			}
+		}
+	}
+	return ports
+}
+
 func (r *JobSetReconciler) createHeadlessSvcIfNecessary(ctx context.Context, js *jobset.JobSet) error {
 	log := ctrl.LoggerFrom(ctx)
 
 	// Headless service is only necessary for indexed jobs whose pods need to communicate with
-	// eachother via pod hostnames.
+	// each other via pod hostnames.
 	if !dnsHostnamesEnabled(js) {
 		return nil
 	}
@@ -816,6 +1163,7 @@ func (r *JobSetReconciler) createHeadlessSvcIfNecessary(ctx context.Context, js 
 					jobset.JobSetNameKey: js.Name,
 				},
 				PublishNotReadyAddresses: ptr.Deref(js.Spec.Network.PublishNotReadyAddresses, true),
+				Ports:                    headlessSvcPorts(js),
 			},
 		}
 
@@ -830,6 +1178,19 @@ func (r *JobSetReconciler) createHeadlessSvcIfNecessary(ctx context.Context, js 
 			return err
 		}
 		log.V(2).Info("successfully created headless service", "service", klog.KObj(&headlessSvc))
+		return nil
+	}
+
+	// Service already exists. If we own it, keep its ports in sync with the
+	// declared container ports (e.g. after an upgrade that adds port propagation
+	// to a headless service created without ports).
+	desiredPorts := headlessSvcPorts(js)
+	if metav1.IsControlledBy(&headlessSvc, js) && !apiequality.Semantic.DeepEqual(headlessSvc.Spec.Ports, desiredPorts) {
+		headlessSvc.Spec.Ports = desiredPorts
+		if err := r.Update(ctx, &headlessSvc); err != nil {
+			return err
+		}
+		log.V(2).Info("updated headless service ports", "service", klog.KObj(&headlessSvc))
 	}
 	return nil
 }
@@ -976,6 +1337,23 @@ func constructJob(js *jobset.JobSet, rjob *jobset.ReplicatedJob, jobIdx int) *ba
 		addVolumes(job, js)
 	}
 
+	// If scheduling is configured, annotate child jobs with downward mapping annotations
+	// and inject schedulingGroup into the pod template so pods join the correct PodGroup.
+	if features.Enabled(features.JobSetWorkloadAwareSchedulingAPI) && js.Spec.Scheduling != nil {
+		if job.Annotations == nil {
+			job.Annotations = make(map[string]string)
+		}
+		templateName := schedulingGroupTemplateName(js, rjob.Name, jobIdx)
+		job.Annotations[SchedulingGroupTemplateNameKey] = templateName
+		pgName := schedulingPodGroupName(js, templateName)
+
+		// Inject schedulingGroup into the pod template so that pods are
+		// associated with the PodGroup by the WAS scheduler.
+		job.Spec.Template.Spec.SchedulingGroup = &corev1.PodSchedulingGroup{
+			PodGroupName: ptr.To(pgName),
+		}
+	}
+
 	return job
 }
 
@@ -1007,7 +1385,7 @@ func shouldCreateJob(jobName string, ownedJobs *childJobs) bool {
 // The same set of labels are also as added as annotations for simplicity's sake.
 // The two exceptions to this are:
 //  1. "alpha.jobset.sigs.k8s.io/exclusive-topology" which is
-//     a JobSet annoation optionally added by the user, so we only add it as an annotation
+//     a JobSet annotation optionally added by the user, so we only add it as an annotation
 //     to child Jobs and pods if it is defined, and do not add it as a label.
 //  2. "alpha.jobset.sigs.k8s.io/node-selector" which is another optional
 //     annotation applied by the user to indicate they are using the
@@ -1044,6 +1422,12 @@ func labelAndAnnotateObject(obj metav1.Object, js *jobset.JobSet, rjob *jobset.R
 	if features.Enabled(features.RestartJob) {
 		annotations[constants.JobRestartAttemptKey] = strconv.Itoa(int(getJobRestarts(js, rjob.Name)[jobIdx]))
 	}
+	if features.Enabled(features.ExecutionAttemptsTracking) {
+		if js.Status.ExecutionAttempts != nil {
+			annotations[constants.ExecutionAttemptsKey] = strconv.Itoa(int(*js.Status.ExecutionAttempts))
+		}
+	}
+
 	annotations[jobset.ReplicatedJobReplicas] = strconv.Itoa(int(rjob.Replicas))
 	annotations[jobset.GlobalReplicasKey] = globalReplicas(js)
 	annotations[jobset.JobIndexKey] = strconv.Itoa(jobIdx)
@@ -1259,6 +1643,7 @@ func updateCondition(js *jobset.JobSet, opts *conditionOpts) bool {
 				currCond.Status == metav1.ConditionTrue &&
 				newCond.Status == metav1.ConditionTrue {
 				js.Status.Conditions[i].Status = metav1.ConditionFalse
+				js.Status.Conditions[i].LastTransitionTime = newCond.LastTransitionTime
 				shouldUpdate = true
 			}
 		}
@@ -1385,7 +1770,7 @@ func CoordinatorEndpoint(js *jobset.JobSet) string {
 // index to our running sum of total jobs seen so far, in order to arrive at
 // the final job global index value.
 //
-// Below is a diagram illustrating how job global indexs differ from job indexes.
+// Below is a diagram illustrating how job global indexes differ from job indexes.
 //
 // |                             my-jobset                             |
 // |        replicated job A         |        replicated job B         |

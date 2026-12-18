@@ -25,6 +25,7 @@ import (
 	"github.com/onsi/gomega"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
@@ -49,6 +50,7 @@ var _ = ginkgo.Describe("jobset webhook defaulting", func() {
 
 		// Ensure feature gate is off by default for all standard tests
 		features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.ElasticJobSet, false)
+		features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.MutablePodResourcesForSuspendedJobSets, false)
 
 		// Create test namespace before each test.
 		ns = &corev1.Namespace{
@@ -431,6 +433,191 @@ var _ = ginkgo.Describe("jobset webhook defaulting", func() {
 					},
 				}
 			},
+		}),
+		ginkgo.Entry("updating container resources in suspended jobset is allowed", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				return testing.MakeJobSet("suspended-resources", ns.Name).
+					Suspend(true).
+					ReplicatedJob(testing.MakeReplicatedJob("rjob").
+						Job(testing.MakeJobTemplate("job", ns.Name).
+							CompletionMode(batchv1.IndexedCompletion).
+							PodSpec(testing.TestPodSpec).
+							Obj()).
+						Obj())
+			},
+			defaultsApplied: func(js *jobset.JobSet) bool {
+				return true
+			},
+			updateJobSet: func(js *jobset.JobSet) {
+				// Container resource mutation for suspended JobSets is gated behind the
+				// MutablePodResourcesForSuspendedJobSets feature gate.
+				features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.MutablePodResourcesForSuspendedJobSets, true)
+
+				containers := js.Spec.ReplicatedJobs[0].Template.Spec.Template.Spec.Containers
+				for i := range containers {
+					containers[i].Resources = corev1.ResourceRequirements{
+						Requests: corev1.ResourceList{
+							corev1.ResourceCPU: resource.MustParse("2"),
+						},
+					}
+				}
+			},
+		}),
+		ginkgo.Entry("updating container and initContainer claim references in suspended jobset is allowed", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				pod := testing.TestPodSpec.DeepCopy()
+				pod.ResourceClaims = []corev1.PodResourceClaim{
+					{Name: "first", ResourceClaimName: ptr.To("first-claim")},
+					{Name: "second", ResourceClaimName: ptr.To("second-claim")},
+				}
+				pod.Containers[0].Resources.Claims = []corev1.ResourceClaim{{Name: "first"}}
+				pod.InitContainers = []corev1.Container{{
+					Name: "init", Image: "busybox:latest",
+					Resources: corev1.ResourceRequirements{Claims: []corev1.ResourceClaim{{Name: "first"}}},
+				}}
+				return testing.MakeJobSet("suspended-claim-references", ns.Name).
+					Suspend(true).
+					ReplicatedJob(testing.MakeReplicatedJob("rjob").
+						Job(testing.MakeJobTemplate("job", ns.Name).
+							CompletionMode(batchv1.IndexedCompletion).
+							PodSpec(*pod).Obj()).Obj())
+			},
+			defaultsApplied: func(js *jobset.JobSet) bool { return true },
+			updateJobSet: func(js *jobset.JobSet) {
+				features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.MutablePodResourcesForSuspendedJobSets, true)
+				pod := &js.Spec.ReplicatedJobs[0].Template.Spec.Template.Spec
+				pod.Containers[0].Resources.Claims = []corev1.ResourceClaim{{Name: "second"}}
+				pod.InitContainers[0].Resources.Claims = []corev1.ResourceClaim{{Name: "second"}}
+			},
+		}),
+		ginkgo.Entry("updating container resources in suspended jobset fails when feature gate is disabled", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				return testing.MakeJobSet("suspended-resources-disabled", ns.Name).
+					Suspend(true).
+					ReplicatedJob(testing.MakeReplicatedJob("rjob").
+						Job(testing.MakeJobTemplate("job", ns.Name).
+							CompletionMode(batchv1.IndexedCompletion).
+							PodSpec(testing.TestPodSpec).
+							Obj()).
+						Obj())
+			},
+			defaultsApplied: func(js *jobset.JobSet) bool {
+				return true
+			},
+			updateJobSet: func(js *jobset.JobSet) {
+				// Ensure the feature gate is OFF (testing the default behavior).
+				features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.MutablePodResourcesForSuspendedJobSets, false)
+
+				containers := js.Spec.ReplicatedJobs[0].Template.Spec.Template.Spec.Containers
+				for i := range containers {
+					containers[i].Resources = corev1.ResourceRequirements{
+						Requests: corev1.ResourceList{
+							corev1.ResourceCPU: resource.MustParse("2"),
+						},
+					}
+				}
+			},
+			updateShouldFail: true,
+		}),
+		ginkgo.Entry("updating initContainer resources in suspended jobset is allowed", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				return testing.MakeJobSet("suspended-initcontainer-resources", ns.Name).
+					Suspend(true).
+					ReplicatedJob(testing.MakeReplicatedJob("rjob").
+						Job(testing.MakeJobTemplate("job", ns.Name).
+							CompletionMode(batchv1.IndexedCompletion).
+							PodSpec(corev1.PodSpec{
+								RestartPolicy: "Never",
+								InitContainers: []corev1.Container{
+									{
+										Name:  "test-init-container",
+										Image: "busybox:latest",
+									},
+								},
+								Containers: testing.TestPodSpec.Containers,
+							}).
+							Obj()).
+						Obj())
+			},
+			defaultsApplied: func(js *jobset.JobSet) bool {
+				return true
+			},
+			updateJobSet: func(js *jobset.JobSet) {
+				// InitContainer resource mutation for suspended JobSets is gated behind the
+				// MutablePodResourcesForSuspendedJobSets feature gate.
+				features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.MutablePodResourcesForSuspendedJobSets, true)
+
+				initContainers := js.Spec.ReplicatedJobs[0].Template.Spec.Template.Spec.InitContainers
+				for i := range initContainers {
+					initContainers[i].Resources = corev1.ResourceRequirements{
+						Requests: corev1.ResourceList{
+							corev1.ResourceCPU: resource.MustParse("2"),
+						},
+					}
+				}
+			},
+		}),
+		ginkgo.Entry("updating initContainer image in suspended jobset is not allowed even with feature gate enabled", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				return testing.MakeJobSet("suspended-initcontainer-image", ns.Name).
+					Suspend(true).
+					ReplicatedJob(testing.MakeReplicatedJob("rjob").
+						Job(testing.MakeJobTemplate("job", ns.Name).
+							CompletionMode(batchv1.IndexedCompletion).
+							PodSpec(corev1.PodSpec{
+								RestartPolicy: "Never",
+								InitContainers: []corev1.Container{
+									{
+										Name:  "test-init-container",
+										Image: "busybox:latest",
+									},
+								},
+								Containers: testing.TestPodSpec.Containers,
+							}).
+							Obj()).
+						Obj())
+			},
+			defaultsApplied: func(js *jobset.JobSet) bool {
+				return true
+			},
+			updateJobSet: func(js *jobset.JobSet) {
+				// Only resources are mutable for initContainers; other fields must remain immutable.
+				features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.MutablePodResourcesForSuspendedJobSets, true)
+
+				initContainers := js.Spec.ReplicatedJobs[0].Template.Spec.Template.Spec.InitContainers
+				for i := range initContainers {
+					initContainers[i].Image = "alpine:latest"
+				}
+			},
+			updateShouldFail: true,
+		}),
+		ginkgo.Entry("updating container resources in running jobset is not allowed", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				return testing.MakeJobSet("running-resources", ns.Name).
+					ReplicatedJob(testing.MakeReplicatedJob("rjob").
+						Job(testing.MakeJobTemplate("job", ns.Name).
+							CompletionMode(batchv1.IndexedCompletion).
+							PodSpec(testing.TestPodSpec).
+							Obj()).
+						Obj())
+			},
+			defaultsApplied: func(js *jobset.JobSet) bool {
+				return true
+			},
+			updateJobSet: func(js *jobset.JobSet) {
+				// Even with the feature gate enabled, mutation is only allowed while suspended.
+				features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.MutablePodResourcesForSuspendedJobSets, true)
+
+				containers := js.Spec.ReplicatedJobs[0].Template.Spec.Template.Spec.Containers
+				for i := range containers {
+					containers[i].Resources = corev1.ResourceRequirements{
+						Requests: corev1.ResourceList{
+							corev1.ResourceCPU: resource.MustParse("2"),
+						},
+					}
+				}
+			},
+			updateShouldFail: true,
 		}),
 		ginkgo.Entry("updating pod template in running jobset is not allowed", &testCase{
 			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
@@ -889,5 +1076,66 @@ var _ = ginkgo.Describe("jobset webhook defaulting", func() {
 			updateShouldFail:    true,
 			expectedUpdateError: "field is immutable",
 		}),
+		ginkgo.Entry("validate scaling the coordinator replicatedJob down to the coordinator pod index FAILS", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				return makeElasticCoordinatorJobSet("coord-removed", ns)
+			},
+			updateJobSet: func(js *jobset.JobSet) {
+				features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.ElasticJobSet, true)
+
+				// Completions of 2 leaves pod indexes 0 and 1, so the coordinator pod index 2 no longer exists.
+				js.Spec.ReplicatedJobs[0].Template.Spec.Parallelism = ptr.To[int32](2)
+				js.Spec.ReplicatedJobs[0].Template.Spec.Completions = ptr.To[int32](2)
+			},
+			updateShouldFail:    true,
+			expectedUpdateError: "coordinator pod index 2 is invalid for replicatedJob rjob-a job index 0",
+		}),
+		ginkgo.Entry("validate scaling the coordinator replicatedJob down while keeping the coordinator pod is ALLOWED", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				return makeElasticCoordinatorJobSet("coord-kept", ns)
+			},
+			updateJobSet: func(js *jobset.JobSet) {
+				features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.ElasticJobSet, true)
+
+				// Completions of 3 still includes the coordinator pod index 2.
+				js.Spec.ReplicatedJobs[0].Template.Spec.Parallelism = ptr.To[int32](3)
+				js.Spec.ReplicatedJobs[0].Template.Spec.Completions = ptr.To[int32](3)
+			},
+			updateShouldFail: false,
+		}),
+		ginkgo.Entry("validate scaling a replicatedJob other than the coordinator's below the coordinator pod index is ALLOWED", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				return makeElasticCoordinatorJobSet("coord-other-rjob", ns)
+			},
+			updateJobSet: func(js *jobset.JobSet) {
+				features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.ElasticJobSet, true)
+
+				js.Spec.ReplicatedJobs[1].Template.Spec.Parallelism = ptr.To[int32](1)
+				js.Spec.ReplicatedJobs[1].Template.Spec.Completions = ptr.To[int32](1)
+			},
+			updateShouldFail: false,
+		}),
 	) // end of DescribeTable
 }) // end of Describe
+
+// makeElasticCoordinatorJobSet returns a JobSet with two Indexed ReplicatedJobs of 4 pods each.
+// Its coordinator is pod index 2 of the first ReplicatedJob, rjob-a.
+func makeElasticCoordinatorJobSet(name string, ns *corev1.Namespace) *testing.JobSetWrapper {
+	makeReplicatedJob := func(rjobName string) jobset.ReplicatedJob {
+		return testing.MakeReplicatedJob(rjobName).
+			Job(testing.MakeJobTemplate("job", ns.Name).
+				PodSpec(testing.TestPodSpec).
+				CompletionMode(batchv1.IndexedCompletion).
+				Parallelism(4).
+				Completions(4).Obj()).
+			Obj()
+	}
+	return testing.MakeJobSet(name, ns.Name).
+		Coordinator(&jobset.Coordinator{
+			ReplicatedJob: "rjob-a",
+			JobIndex:      0,
+			PodIndex:      2,
+		}).
+		ReplicatedJob(makeReplicatedJob("rjob-a")).
+		ReplicatedJob(makeReplicatedJob("rjob-b"))
+}

@@ -3,11 +3,11 @@ title: "Concepts"
 linkTitle: "Concepts"
 weight: 4
 description: >
-  Core Jobset Concepts
+  Core JobSet Concepts
 no_list: true
 ---
 
-## Jobset
+## JobSet
 
 A JobSet creates one or more Jobs. It allows you to create sets of jobs of different or identical templates, and control their lifecycle together.
 
@@ -167,6 +167,10 @@ spec:
           ...
 ```
 
+The annotation cannot be used together with
+[`spec.scheduling`](/docs/workload-aware-scheduling/declarative_scheduling/#exclusive-placement-and-gang-scheduling),
+and the JobSet webhook rejects the combination.
+
 ## JobSet termination
 
 A JobSet is marked as successful when ALL the Jobs it created completes successfully. 
@@ -175,6 +179,26 @@ A JobSet failure is counted when ANY of its child Jobs fail. `spec.failurePolicy
 to automatically restart the JobSet. A restart is done by recreating all child jobs.
 
 A JobSet is terminally failed when the number of failures reaches `spec.failurePolicy.maxRestarts`
+
+### Active deadline
+
+`spec.activeDeadlineSeconds` bounds how long a JobSet may be *continuously active*.
+When the deadline is exceeded, the JobSet controller marks the JobSet as `Failed`
+with condition reason `DeadlineExceeded` and deletes its active child Jobs, freeing
+their resources. This mirrors `batch/v1.Job.spec.activeDeadlineSeconds` at the
+JobSet level, and is independent of `maxRestarts`: the deadline bounds a single
+active attempt, while `maxRestarts` bounds how many times the JobSet restarts.
+
+The timer is measured from `.status.startTime` and does not accrue while the
+JobSet is suspended: `startTime` is cleared on suspend and reset on resume and on
+a global restart (`RestartJobSet`), so a Kueue-managed JobSet is not penalized for
+queued time. The field is mutable; the controller recomputes the remaining time on
+each reconcile.
+
+This feature is alpha and gated by the `JobSetActiveDeadlineSeconds` feature gate
+(disabled by default). `.status.startTime` is only maintained while the gate is
+enabled; when the gate is off the controller clears any existing value, so a
+stale timestamp is never enforced against once the gate is re-enabled.
 
 ## Coordinator
 

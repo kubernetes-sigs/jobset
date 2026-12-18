@@ -41,6 +41,13 @@ controller:
     qps: 500
     # --  Burst allows extra queries to accumulate when a client is exceeding its rate.
     burst: 500
+  # -- Feature gates of the jobset controller, as a map of feature name to enablement status.
+  # See https://github.com/kubernetes-sigs/jobset/blob/main/pkg/features/features.go for the available features.
+  featureGates: {}
+  # Uncomment to set specific feature gates.
+  # Otherwise, default feature gate settings will be applied.
+  # featureGates: 
+  #      TLSOptions: true
   # -- Annotations to add to the jobset controller deployment.
   annotations: {}
   # -- Environment variables of the jobset controller container.
@@ -72,6 +79,8 @@ controller:
   affinity: {}
   # -- Tolerations of the jobset controller pods.
   tolerations: []
+  # -- Priority class name of the jobset controller pods.
+  priorityClassName: ""
   # -- Annotations to add to the jobset controller pods.
   podAnnotations: {}
   # -- Security context of all jobset controller containers.
@@ -104,8 +113,8 @@ prometheus:
   # SHOULD BE CONFIGURED
   prometheusNamespace: monitoring
   # SHOULD BE CONFIGURED
-  # The same certificate for the server ("jobset-metrics-server-cert") can potentially be also used for the client.
+  # If empty, the metrics server certificate ("<fullname>-metrics-server-cert") is also used for the client.
   # It is preferable to use prometheus client certificate if available:
   # Either by creating a secret in the jobset controller namespace
   # or by using prometheus mounted secret which can be configured via certFile and keyFile in the service_monitor.yaml
-  prometheusClientCertSecretName: "jobset-metrics-server-cert"
+  prometheusClientCertSecretName: ""

@@ -45,6 +45,7 @@ class TestJobsetV1alpha2JobSetStatus(unittest.TestCase):
                         type = '', )
                     ],
                 current_in_place_restart_attempt = 56,
+                execution_attempts = 56,
                 previous_in_place_restart_attempt = 56,
                 replicated_jobs_status = [
                     jobset.models.jobset_v1alpha2_replicated_job_status.JobsetV1alpha2ReplicatedJobStatus(
@@ -63,6 +64,7 @@ class TestJobsetV1alpha2JobSetStatus(unittest.TestCase):
                     ],
                 restarts = 56,
                 restarts_count_towards_max = 56,
+                start_time = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'),
                 terminal_state = ''
             )
         else:

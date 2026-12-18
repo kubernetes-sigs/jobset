@@ -27,6 +27,7 @@ import (
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
+	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	utilfeature "k8s.io/apiserver/pkg/util/feature"
@@ -63,6 +64,7 @@ func init() {
 
 	utilruntime.Must(jobset.AddToScheme(scheme))
 	utilruntime.Must(configapi.AddToScheme(scheme))
+	utilruntime.Must(schedulingv1beta1.AddToScheme(scheme))
 
 	//+kubebuilder:scaffold:scheme
 }
@@ -156,7 +158,7 @@ func main() {
 	// - https://github.com/advisories/GHSA-4374-p667-p6c8
 	disableHTTP2 := func(c *tls.Config) {
 		setupLog.Info("disabling http/2")
-		c.NextProtos = []string{"http/1.1"}
+		tlsconfig.DisableHTTP2(c)
 	}
 
 	// Parse TLS options from configuration if feature gate is enabled
@@ -261,9 +263,9 @@ func setupHealthzAndReadyzCheck(mgr ctrl.Manager, certsReady <-chan struct{}) {
 	}
 
 	// Wait for the webhook server to be listening before advertising the
-	// Jobset deployment replica as ready. This allows users to wait with sending
-	// the first requests, requiring webhooks, until the Jobset deployment is
-	// available, so that the early requests are not rejected during the Jobset's
+	// JobSet deployment replica as ready. This allows users to wait with sending
+	// the first requests, requiring webhooks, until the JobSet deployment is
+	// available, so that the early requests are not rejected during the JobSet's
 	// startup. We wrap the call to GetWebhookServer in a closure to delay calling
 	// the function, otherwise a not fully-initialized webhook server (without
 	// ready certs) fails the start of the manager.

@@ -15,15 +15,21 @@ package controllers
 
 import (
 	"context"
+	"io"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilfeature "k8s.io/apiserver/pkg/util/feature"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
 	"sigs.k8s.io/jobset/pkg/constants"
@@ -435,13 +441,14 @@ func TestApplyFailurePolicyRuleAction(t *testing.T) {
 	matchingFailedJobWithLabels.Labels[jobset.JobIndexKey] = "0"
 
 	testCases := []struct {
-		name                 string
-		enableRestartJob     bool
-		jobSet               *jobset.JobSet
-		matchingFailedJob    *batchv1.Job
-		rule                 *jobset.FailurePolicyRule
-		failurePolicyAction  jobset.FailurePolicyAction
-		expectedJobSetStatus jobset.JobSetStatus
+		name                            string
+		enableRestartJob                bool
+		enableExecutionAttemptsTracking bool
+		jobSet                          *jobset.JobSet
+		matchingFailedJob               *batchv1.Job
+		rule                            *jobset.FailurePolicyRule
+		failurePolicyAction             jobset.FailurePolicyAction
+		expectedJobSetStatus            jobset.JobSetStatus
 	}{
 		{
 			name:                "FailJobSet action",
@@ -549,6 +556,82 @@ func TestApplyFailurePolicyRuleAction(t *testing.T) {
 			expectedJobSetStatus: jobset.JobSetStatus{
 				Restarts:                2,
 				RestartsCountTowardsMax: 1, // not incremented
+				Conditions: []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetRestarting),
+						Status: metav1.ConditionTrue,
+						Reason: constants.RestartingJobSetReasonDefaultFailurePolicy,
+					},
+				},
+			},
+		},
+		{
+			name:                            "RestartJobSet when ExecutionAttemptsTracking is enabled and ExecutionAttempts is nil increments Restarts and initializes ExecutionAttempts",
+			enableRestartJob:                true,
+			enableExecutionAttemptsTracking: true,
+			jobSet: testutils.MakeJobSet("test-js", "default").FailurePolicy(&jobset.FailurePolicy{MaxRestarts: 5}).
+				SetStatus(jobset.JobSetStatus{
+					Restarts:                1,
+					RestartsCountTowardsMax: 1,
+				}).
+				Obj(),
+			matchingFailedJob:   matchingFailedJob,
+			failurePolicyAction: jobset.RestartJobSet,
+			expectedJobSetStatus: jobset.JobSetStatus{
+				Restarts:                2,
+				RestartsCountTowardsMax: 2,
+				ExecutionAttempts:       ptr.To(int32(2)),
+				Conditions: []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetRestarting),
+						Status: metav1.ConditionTrue,
+						Reason: constants.RestartingJobSetReasonDefaultFailurePolicy,
+					},
+				},
+			},
+		},
+		{
+			name:                            "RestartJobSet when ExecutionAttempts is already set increments ExecutionAttempts by 1",
+			enableRestartJob:                true,
+			enableExecutionAttemptsTracking: true,
+			jobSet: testutils.MakeJobSet("test-js", "default").FailurePolicy(&jobset.FailurePolicy{MaxRestarts: 5}).
+				SetStatus(jobset.JobSetStatus{
+					Restarts:                2,
+					RestartsCountTowardsMax: 2,
+					ExecutionAttempts:       ptr.To(int32(3)),
+				}).
+				Obj(),
+			matchingFailedJob:   matchingFailedJob,
+			failurePolicyAction: jobset.RestartJobSet,
+			expectedJobSetStatus: jobset.JobSetStatus{
+				Restarts:                3,
+				RestartsCountTowardsMax: 3,
+				ExecutionAttempts:       ptr.To(int32(4)),
+				Conditions: []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetRestarting),
+						Status: metav1.ConditionTrue,
+						Reason: constants.RestartingJobSetReasonDefaultFailurePolicy,
+					},
+				},
+			},
+		},
+		{
+			name:                            "RestartJobSet with ExecutionAttemptsTracking disabled does not increment ExecutionAttempts",
+			enableRestartJob:                true,
+			enableExecutionAttemptsTracking: false,
+			jobSet: testutils.MakeJobSet("test-js", "default").FailurePolicy(&jobset.FailurePolicy{MaxRestarts: 5}).
+				SetStatus(jobset.JobSetStatus{
+					Restarts:                1,
+					RestartsCountTowardsMax: 1,
+				}).
+				Obj(),
+			matchingFailedJob:   matchingFailedJob,
+			failurePolicyAction: jobset.RestartJobSet,
+			expectedJobSetStatus: jobset.JobSetStatus{
+				Restarts:                2,
+				RestartsCountTowardsMax: 2,
+				ExecutionAttempts:       nil,
 				Conditions: []metav1.Condition{
 					{
 						Type:   string(jobset.JobSetRestarting),
@@ -671,6 +754,195 @@ func TestApplyFailurePolicyRuleAction(t *testing.T) {
 			},
 		},
 		{
+			name:             "RestartJobSet with InPlaceRestart fails the jobset when in-place restarts reached maxRestarts",
+			enableRestartJob: true,
+			jobSet: testutils.MakeJobSet("test-js", "default").
+				FailurePolicy(&jobset.FailurePolicy{MaxRestarts: 1, RestartStrategy: jobset.InPlaceRestart}).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](1),
+				}).
+				Obj(),
+			matchingFailedJob:   matchingFailedJob,
+			failurePolicyAction: jobset.RestartJobSet,
+			expectedJobSetStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt: ptr.To[int32](1),
+				TerminalState:                string(jobset.JobSetFailed),
+				Conditions: []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetFailed),
+						Status: metav1.ConditionTrue,
+						Reason: constants.ReachedMaxRestartsReason,
+					},
+				},
+			},
+		},
+		{
+			name:             "RestartJobSet with InPlaceRestart and RestartJob disabled fails the jobset when in-place restarts reached maxRestarts",
+			enableRestartJob: false,
+			jobSet: testutils.MakeJobSet("test-js", "default").
+				FailurePolicy(&jobset.FailurePolicy{MaxRestarts: 1, RestartStrategy: jobset.InPlaceRestart}).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](1),
+				}).
+				Obj(),
+			matchingFailedJob:   matchingFailedJob,
+			failurePolicyAction: jobset.RestartJobSet,
+			expectedJobSetStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt: ptr.To[int32](1),
+				TerminalState:                string(jobset.JobSetFailed),
+				Conditions: []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetFailed),
+						Status: metav1.ConditionTrue,
+						Reason: constants.ReachedMaxRestartsReason,
+					},
+				},
+			},
+		},
+		{
+			name:             "RestartJobSet with InPlaceRestart restarts the jobset when in-place restarts are below maxRestarts",
+			enableRestartJob: true,
+			jobSet: testutils.MakeJobSet("test-js", "default").
+				FailurePolicy(&jobset.FailurePolicy{MaxRestarts: 2, RestartStrategy: jobset.InPlaceRestart}).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](1),
+				}).
+				Obj(),
+			matchingFailedJob:   matchingFailedJob,
+			failurePolicyAction: jobset.RestartJobSet,
+			expectedJobSetStatus: jobset.JobSetStatus{
+				Restarts:                     1,
+				RestartsCountTowardsMax:      1,
+				CurrentInPlaceRestartAttempt: ptr.To[int32](1),
+				Conditions: []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetRestarting),
+						Status: metav1.ConditionTrue,
+						Reason: constants.RestartingJobSetReasonDefaultFailurePolicy,
+					},
+				},
+			},
+		},
+		{
+			// The pods recreated by the previous restart started at in-place restart attempt 2,
+			// so that attempt is the recreation itself and must not be counted again.
+			name:             "RestartJobSet with InPlaceRestart does not count a recreation twice",
+			enableRestartJob: true,
+			jobSet: testutils.MakeJobSet("test-js", "default").
+				FailurePolicy(&jobset.FailurePolicy{MaxRestarts: 3, RestartStrategy: jobset.InPlaceRestart}).
+				SetStatus(jobset.JobSetStatus{
+					Restarts:                     1,
+					RestartsCountTowardsMax:      1,
+					CurrentInPlaceRestartAttempt: ptr.To[int32](2),
+				}).
+				Obj(),
+			matchingFailedJob:   matchingFailedJob,
+			failurePolicyAction: jobset.RestartJobSet,
+			expectedJobSetStatus: jobset.JobSetStatus{
+				Restarts:                     2,
+				RestartsCountTowardsMax:      2,
+				CurrentInPlaceRestartAttempt: ptr.To[int32](2),
+				Conditions: []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetRestarting),
+						Status: metav1.ConditionTrue,
+						Reason: constants.RestartingJobSetReasonDefaultFailurePolicy,
+					},
+				},
+			},
+		},
+		{
+			// Restarts is incremented before the recreated pods report their in-place restart
+			// attempt, so the in-place count must not go negative and offset the counted restart.
+			name:             "RestartJobSet with InPlaceRestart fails the jobset while the in-place restart attempt lags behind a restart",
+			enableRestartJob: true,
+			jobSet: testutils.MakeJobSet("test-js", "default").
+				FailurePolicy(&jobset.FailurePolicy{MaxRestarts: 1, RestartStrategy: jobset.InPlaceRestart}).
+				SetStatus(jobset.JobSetStatus{
+					Restarts:                     1,
+					RestartsCountTowardsMax:      1,
+					CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+				}).
+				Obj(),
+			matchingFailedJob:   matchingFailedJob,
+			failurePolicyAction: jobset.RestartJobSet,
+			expectedJobSetStatus: jobset.JobSetStatus{
+				Restarts:                     1,
+				RestartsCountTowardsMax:      1,
+				CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+				TerminalState:                string(jobset.JobSetFailed),
+				Conditions: []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetFailed),
+						Status: metav1.ConditionTrue,
+						Reason: constants.ReachedMaxRestartsReason,
+					},
+				},
+			},
+		},
+		{
+			name:             "RestartJobSet with Recreate ignores a leftover in-place restart attempt",
+			enableRestartJob: true,
+			jobSet: testutils.MakeJobSet("test-js", "default").
+				FailurePolicy(&jobset.FailurePolicy{MaxRestarts: 2}).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](5),
+				}).
+				Obj(),
+			matchingFailedJob:   matchingFailedJob,
+			failurePolicyAction: jobset.RestartJobSet,
+			expectedJobSetStatus: jobset.JobSetStatus{
+				Restarts:                     1,
+				RestartsCountTowardsMax:      1,
+				CurrentInPlaceRestartAttempt: ptr.To[int32](5),
+				Conditions: []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetRestarting),
+						Status: metav1.ConditionTrue,
+						Reason: constants.RestartingJobSetReasonDefaultFailurePolicy,
+					},
+				},
+			},
+		},
+		{
+			name:             "RestartJob with InPlaceRestart fails the jobset when in-place restarts reached maxRestarts",
+			enableRestartJob: true,
+			jobSet: testutils.MakeJobSet("test-js", "default").
+				ReplicatedJob(testutils.MakeReplicatedJob("rjob").Replicas(1).Obj()).
+				FailurePolicy(&jobset.FailurePolicy{MaxRestarts: 1, RestartStrategy: jobset.InPlaceRestart}).
+				SetStatus(jobset.JobSetStatus{
+					CurrentInPlaceRestartAttempt: ptr.To[int32](1),
+					ReplicatedJobsStatus: []jobset.ReplicatedJobStatus{
+						{
+							Name:                       "rjob",
+							JobRestarts:                []int32{0},
+							JobRestartsCountTowardsMax: []int32{0},
+						},
+					},
+				}).
+				Obj(),
+			matchingFailedJob:   matchingFailedJobWithLabels,
+			failurePolicyAction: jobset.RestartJob,
+			expectedJobSetStatus: jobset.JobSetStatus{
+				CurrentInPlaceRestartAttempt: ptr.To[int32](1),
+				ReplicatedJobsStatus: []jobset.ReplicatedJobStatus{
+					{
+						Name:                       "rjob",
+						JobRestarts:                []int32{0},
+						JobRestartsCountTowardsMax: []int32{0},
+					},
+				},
+				TerminalState: string(jobset.JobSetFailed),
+				Conditions: []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetFailed),
+						Status: metav1.ConditionTrue,
+						Reason: constants.ReachedMaxRestartsReason,
+					},
+				},
+			},
+		},
+		{
 			name:             "RestartJobAndIgnoreMaxRestarts action does not count toward max restarts",
 			enableRestartJob: true,
 			jobSet: testutils.MakeJobSet("test-js", "default").
@@ -707,6 +979,7 @@ func TestApplyFailurePolicyRuleAction(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			features.SetFeatureGateDuringTest(t, features.RestartJob, tc.enableRestartJob)
+			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.ExecutionAttemptsTracking, tc.enableExecutionAttemptsTracking)
 			updateStatusOpts := &statusUpdateOpts{}
 			jobSetCopy := tc.jobSet.DeepCopy()
 			err := applyFailurePolicyRuleAction(context.TODO(), jobSetCopy, tc.matchingFailedJob, tc.rule, updateStatusOpts, tc.failurePolicyAction)
@@ -726,6 +999,143 @@ func TestApplyFailurePolicyRuleAction(t *testing.T) {
 			if diff := cmp.Diff(tc.expectedJobSetStatus, jobSetCopy.Status, opts...); diff != "" {
 				t.Errorf("unexpected JobSetStatus value after applying failure policy rule action (+got/-want): %s", diff)
 			}
+		})
+	}
+}
+
+func TestExecuteFailurePolicyReturnsActionError(t *testing.T) {
+	failedJob := jobWithFailedCondition("failed-job", time.Now())
+	failedJob.Labels = map[string]string{
+		jobset.ReplicatedJobNameKey: "rjob",
+		jobset.JobIndexKey:          "0",
+	}
+
+	testCases := []struct {
+		name    string
+		action  jobset.FailurePolicyAction
+		wantErr string
+	}{
+		{
+			name:    "RestartJob action with the RestartJob feature gate disabled",
+			action:  jobset.RestartJob,
+			wantErr: "feature gate RestartJob is disabled",
+		},
+		{
+			name:    "RestartJobAndIgnoreMaxRestarts action with the RestartJob feature gate disabled",
+			action:  jobset.RestartJobAndIgnoreMaxRestarts,
+			wantErr: "feature gate RestartJob is disabled",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			features.SetFeatureGateDuringTest(t, features.RestartJob, false)
+			js := testutils.MakeJobSet("test-js", "default").
+				ReplicatedJob(testutils.MakeReplicatedJob("rjob").Replicas(1).Obj()).
+				FailurePolicy(&jobset.FailurePolicy{
+					MaxRestarts: 1,
+					Rules:       []jobset.FailurePolicyRule{{Name: "rule", Action: tc.action}},
+				}).
+				Obj()
+			ownedJobs := &childJobs{failed: []*batchv1.Job{failedJob}}
+			// zapr reports malformed key/value arguments with DPanic, which panics
+			// in development mode (the manager default, see main.go). Use that
+			// mode so a malformed log call fails this test.
+			ctx := ctrl.LoggerInto(context.Background(), zap.New(zap.UseDevMode(true), zap.WriteTo(io.Discard)))
+
+			var err error
+			require.NotPanics(t, func() {
+				err = executeFailurePolicy(ctx, js, ownedJobs, &statusUpdateOpts{})
+			})
+			assert.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
+func TestInPlaceRestartsCountTowardsMax(t *testing.T) {
+	inPlace := &jobset.FailurePolicy{RestartStrategy: jobset.InPlaceRestart}
+	rjobStatus := func(jobRestarts ...int32) []jobset.ReplicatedJobStatus {
+		return []jobset.ReplicatedJobStatus{{Name: "rjob", JobRestarts: jobRestarts}}
+	}
+
+	testCases := []struct {
+		name          string
+		failurePolicy *jobset.FailurePolicy
+		status        jobset.JobSetStatus
+		want          int32
+	}{
+		{
+			name:   "no failure policy",
+			status: jobset.JobSetStatus{CurrentInPlaceRestartAttempt: ptr.To[int32](3)},
+			want:   0,
+		},
+		{
+			name:          "Recreate strategy ignores the in-place restart attempt",
+			failurePolicy: &jobset.FailurePolicy{RestartStrategy: jobset.Recreate},
+			status:        jobset.JobSetStatus{CurrentInPlaceRestartAttempt: ptr.To[int32](3)},
+			want:          0,
+		},
+		{
+			name:          "in-place restart attempt not set yet",
+			failurePolicy: inPlace,
+			want:          0,
+		},
+		{
+			name:          "only in-place restarts",
+			failurePolicy: inPlace,
+			status:        jobset.JobSetStatus{CurrentInPlaceRestartAttempt: ptr.To[int32](2)},
+			want:          2,
+		},
+		{
+			name:          "JobSet and Job recreations are not counted as in-place restarts",
+			failurePolicy: inPlace,
+			status: jobset.JobSetStatus{
+				Restarts:                     1,
+				CurrentInPlaceRestartAttempt: ptr.To[int32](4),
+				ReplicatedJobsStatus:         rjobStatus(1, 1),
+			},
+			want: 1,
+		},
+		{
+			name:          "recreations that do not count towards max are still subtracted",
+			failurePolicy: inPlace,
+			status: jobset.JobSetStatus{
+				Restarts:                     2,
+				RestartsCountTowardsMax:      0,
+				CurrentInPlaceRestartAttempt: ptr.To[int32](3),
+			},
+			want: 1,
+		},
+		{
+			name:          "in-place restart attempt lagging behind a recreation is clamped to zero",
+			failurePolicy: inPlace,
+			status: jobset.JobSetStatus{
+				Restarts:                     1,
+				RestartsCountTowardsMax:      1,
+				CurrentInPlaceRestartAttempt: ptr.To[int32](0),
+			},
+			want: 0,
+		},
+		{
+			// One earlier in-place restart, then a recreation whose Pods have not synced yet: the
+			// actual count is 1, but it cannot be told apart from a synced recreation without any
+			// in-place restart, so the result is a lower bound.
+			name:          "in-place restart attempt lagging behind a recreation under-counts earlier in-place restarts",
+			failurePolicy: inPlace,
+			status: jobset.JobSetStatus{
+				Restarts:                     1,
+				RestartsCountTowardsMax:      1,
+				CurrentInPlaceRestartAttempt: ptr.To[int32](1),
+			},
+			want: 0,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			js := testutils.MakeJobSet("test-js", "default").SetStatus(tc.status).Obj()
+			js.Spec.FailurePolicy = tc.failurePolicy
+			assert.Equal(t, tc.want, inPlaceRestartsCountTowardsMax(js))
 		})
 	}
 }

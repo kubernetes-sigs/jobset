@@ -1,9 +1,11 @@
 # See the OWNERS docs at https://go.k8s.io/owners
 
+reviewers:
+  - jianqiaol
 approvers:
-  - ahg-g
   - andreyvelich
   - GiuseppeTT
   - kannon92
 emeritus_approvers:
   - danielvegamyhre  # 2026-01-16
+  - ahg-g # 2026-10-09

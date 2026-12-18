@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/go-logr/logr"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -38,7 +39,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	configapi "sigs.k8s.io/jobset/api/config/v1alpha1"
-	"sigs.k8s.io/jobset/pkg/features"
 )
 
 func TestLoad(t *testing.T) {
@@ -230,8 +230,12 @@ webhook:
 	ctrlOptsCmpOpts := []cmp.Option{
 		cmpopts.IgnoreUnexported(ctrl.Options{}),
 		cmpopts.IgnoreUnexported(webhook.DefaultServer{}),
+		// TLSOpts holds functions, which cmp cannot compare. They are
+		// checked in TestWebhookServerTLSOpts.
+		cmpopts.IgnoreFields(webhook.Options{}, "TLSOpts"),
 		cmpopts.IgnoreUnexported(ctrlcache.Options{}),
 		cmpopts.IgnoreUnexported(net.ListenConfig{}),
+		cmpopts.IgnoreUnexported(logr.Logger{}),
 		cmpopts.IgnoreFields(ctrl.Options{}, "Scheme", "Logger"),
 		cmpopts.IgnoreFields(ctrl.Options{}, "Controller", "Logger"),
 	}
@@ -654,29 +658,20 @@ tls:
 	testcases := []struct {
 		name               string
 		configFile         string
-		featureGateEnabled bool
 		wantTLSOptsApplied bool
 		wantMinVersion     uint16
 		wantCipherSuiteSet bool
 	}{
 		{
-			name:               "TLS config with feature gate enabled",
+			name:               "TLS config",
 			configFile:         tlsConfig,
-			featureGateEnabled: true,
 			wantTLSOptsApplied: true,
 			wantMinVersion:     tls.VersionTLS12,
 			wantCipherSuiteSet: true,
 		},
 		{
-			name:               "TLS config with feature gate disabled",
-			configFile:         tlsConfig,
-			featureGateEnabled: false,
-			wantTLSOptsApplied: false,
-		},
-		{
-			name:               "TLS 1.3 config with feature gate enabled",
+			name:               "TLS 1.3 config",
 			configFile:         tls13Config,
-			featureGateEnabled: true,
 			wantTLSOptsApplied: true,
 			wantMinVersion:     tls.VersionTLS13,
 			wantCipherSuiteSet: false,
@@ -685,8 +680,6 @@ tls:
 
 	for _, tc := range testcases {
 		t.Run(tc.name, func(t *testing.T) {
-			features.SetFeatureGateDuringTest(t, features.TLSOptions, tc.featureGateEnabled)
-
 			options, cfg, err := Load(testScheme, tc.configFile)
 			if err != nil {
 				t.Fatalf("Unexpected error: %s", err)
@@ -730,11 +723,66 @@ tls:
 					if !tc.wantCipherSuiteSet && len(tlsConfig.CipherSuites) != 0 {
 						t.Errorf("Expected cipher suites to not be set for TLS 1.3")
 					}
+					if diff := cmp.Diff([]string{"http/1.1"}, tlsConfig.NextProtos); diff != "" {
+						t.Errorf("Unexpected NextProtos (-want +got):\n%s", diff)
+					}
 				}
 			} else {
 				if len(defaultServer.Options.TLSOpts) != 0 {
 					t.Errorf("Expected TLSOpts to be empty when feature gate is disabled, got %d options", len(defaultServer.Options.TLSOpts))
 				}
+			}
+		})
+	}
+}
+
+func TestWebhookServerTLSOpts(t *testing.T) {
+	testScheme := runtime.NewScheme()
+	if err := configapi.AddToScheme(testScheme); err != nil {
+		t.Fatal(err)
+	}
+
+	tmpDir := t.TempDir()
+	noTLSConfig := filepath.Join(tmpDir, "no-tls-config.yaml")
+	if err := os.WriteFile(noTLSConfig, []byte(`
+apiVersion: config.jobset.x-k8s.io/v1alpha1
+kind: Configuration
+webhook:
+  port: 9444
+`), os.FileMode(0600)); err != nil {
+		t.Fatal(err)
+	}
+
+	testcases := []struct {
+		name       string
+		configFile string
+	}{
+		{
+			name:       "default config",
+			configFile: "",
+		},
+		{
+			name:       "config without TLS options",
+			configFile: noTLSConfig,
+		},
+	}
+
+	for _, tc := range testcases {
+		t.Run(tc.name, func(t *testing.T) {
+			options, _, err := Load(testScheme, tc.configFile)
+			if err != nil {
+				t.Fatalf("Unexpected error: %s", err)
+			}
+			defaultServer, ok := options.WebhookServer.(*webhook.DefaultServer)
+			if !ok {
+				t.Fatalf("Expected webhook server to be DefaultServer type, got %T", options.WebhookServer)
+			}
+			tlsConfig := &tls.Config{NextProtos: []string{"h2"}}
+			for _, opt := range defaultServer.Options.TLSOpts {
+				opt(tlsConfig)
+			}
+			if diff := cmp.Diff([]string{"http/1.1"}, tlsConfig.NextProtos); diff != "" {
+				t.Errorf("Unexpected NextProtos (-want +got):\n%s", diff)
 			}
 		})
 	}

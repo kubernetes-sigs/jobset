@@ -22,21 +22,33 @@ import (
 	"testing"
 	"time"
 
+	utilfeature "k8s.io/apiserver/pkg/util/feature"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/klog/v2/ktesting"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
@@ -155,11 +167,12 @@ func TestConstructJobsFromTemplate(t *testing.T) {
 	)
 
 	tests := []struct {
-		name              string
-		restartJobEnabled bool
-		js                *jobset.JobSet
-		ownedJobs         *childJobs
-		want              []*batchv1.Job
+		name                             string
+		restartJobEnabled                bool
+		executionAttemptsTrackingEnabled bool
+		js                               *jobset.JobSet
+		ownedJobs                        *childJobs
+		want                             []*batchv1.Job
 	}{
 		{
 			name:              "no jobs created",
@@ -717,6 +730,37 @@ func TestConstructJobsFromTemplate(t *testing.T) {
 			},
 		},
 		{
+			name:                             "resume job set with >0 ExecutionAttempts",
+			restartJobEnabled:                true,
+			executionAttemptsTrackingEnabled: true,
+			js: testutils.MakeJobSet(jobSetName, ns).
+				Suspend(false).
+				EnableDNSHostnames(true).
+				NetworkSubdomain(jobSetName).
+				ReplicatedJob(testutils.MakeReplicatedJob(replicatedJobName).
+					Job(testutils.MakeJobTemplate(jobName, ns).Obj()).
+					Subdomain(jobSetName).
+					Replicas(1).
+					GroupName("default").
+					Obj()).
+				SetExecutionAttempts(1).
+				Obj(),
+			ownedJobs: &childJobs{},
+			want: []*batchv1.Job{
+				makeJob(&makeJobArgs{
+					jobSetName:        jobSetName,
+					replicatedJobName: replicatedJobName,
+					groupName:         "default",
+					jobName:           "test-jobset-replicated-job-0",
+					ns:                ns,
+					replicas:          1,
+					jobIdx:            0,
+					executionAttempts: 1}).
+					Suspend(false).
+					Subdomain(jobSetName).Obj(),
+			},
+		},
+		{
 			name:              "node selector exclusive placement strategy enabled",
 			restartJobEnabled: true,
 			js: testutils.MakeJobSet(jobSetName, ns).
@@ -1000,11 +1044,43 @@ func TestConstructJobsFromTemplate(t *testing.T) {
 					Suspend(false).Obj(),
 			},
 		},
+		{
+			name:                             "ExecutionAttemptsTracking disabled does not inject execution attempts annotation",
+			restartJobEnabled:                true,
+			executionAttemptsTrackingEnabled: false,
+			js: testutils.MakeJobSet(jobSetName, ns).
+				Suspend(false).
+				EnableDNSHostnames(true).
+				NetworkSubdomain(jobSetName).
+				ReplicatedJob(testutils.MakeReplicatedJob(replicatedJobName).
+					Job(testutils.MakeJobTemplate(jobName, ns).Obj()).
+					Subdomain(jobSetName).
+					Replicas(1).
+					GroupName("default").
+					Obj()).
+				SetExecutionAttempts(1).
+				Obj(),
+			ownedJobs: &childJobs{},
+			want: []*batchv1.Job{
+				makeJob(&makeJobArgs{
+					jobSetName:        jobSetName,
+					replicatedJobName: replicatedJobName,
+					groupName:         "default",
+					jobName:           "test-jobset-replicated-job-0",
+					ns:                ns,
+					replicas:          1,
+					jobIdx:            0,
+					executionAttempts: 1}).
+					Suspend(false).
+					Subdomain(jobSetName).Obj(),
+			},
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			features.SetFeatureGateDuringTest(t, features.RestartJob, tc.restartJobEnabled)
+			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.ExecutionAttemptsTracking, tc.executionAttemptsTrackingEnabled)
 			// Here we update the expected Jobs with certain features which require
 			// direct access to the JobSet object itself to calculate. For example,
 			// the `jobset.sigs.k8s.io/job-global-index` annotation requires access to the
@@ -1014,6 +1090,7 @@ func TestConstructJobsFromTemplate(t *testing.T) {
 				addGlobalReplicas(t, tc.js, expectedJob)
 				addJobGroupIndex(t, tc.js, expectedJob)
 				addGroupReplicas(t, tc.js, expectedJob)
+				addExecutionAttempts(t, tc.js, expectedJob)
 			}
 
 			// Now get the actual output of constructJobsFromTemplate, and diff the results.
@@ -1096,6 +1173,113 @@ func addGroupReplicas(t *testing.T, js *jobset.JobSet, job *batchv1.Job) {
 	job.Spec.Template.Annotations[jobset.GroupReplicasKey] = groupReplicas(js, groupName)
 }
 
+func addExecutionAttempts(t *testing.T, js *jobset.JobSet, job *batchv1.Job) {
+	t.Helper()
+	if features.Enabled(features.ExecutionAttemptsTracking) {
+		val := strconv.Itoa(int(ptr.Deref(js.Status.ExecutionAttempts, 0)))
+		job.Annotations[constants.ExecutionAttemptsKey] = val
+		job.Spec.Template.Annotations[constants.ExecutionAttemptsKey] = val
+	} else {
+		delete(job.Annotations, constants.ExecutionAttemptsKey)
+		delete(job.Spec.Template.Annotations, constants.ExecutionAttemptsKey)
+	}
+}
+
+func TestResumeJob(t *testing.T) {
+	var (
+		jobSetName        = "test-jobset"
+		replicatedJobName = "replicated-job"
+		ns                = "default"
+	)
+
+	tests := []struct {
+		name                     string
+		enableExecutionAttempts  bool
+		js                       *jobset.JobSet
+		job                      *batchv1.Job
+		replicatedJobTemplateMap map[string]corev1.PodTemplateSpec
+		want                     *batchv1.Job
+	}{
+		{
+			name:                    "resume job updates execution-attempt annotations and wipes start time",
+			enableExecutionAttempts: true,
+			js:                      testutils.MakeJobSet(jobSetName, ns).SetExecutionAttempts(2).Obj(),
+			job: func() *batchv1.Job {
+				j := testutils.MakeJob("test-jobset-replicated-job-0", ns).Suspend(true).JobLabels(map[string]string{jobset.ReplicatedJobNameKey: replicatedJobName}).Obj()
+				j.Status.StartTime = &metav1.Time{Time: time.Now()}
+				return j
+			}(),
+			replicatedJobTemplateMap: map[string]corev1.PodTemplateSpec{
+				replicatedJobName: {
+					ObjectMeta: metav1.ObjectMeta{
+						Annotations: map[string]string{"foo": "bar"},
+					},
+				},
+			},
+			want: testutils.MakeJob("test-jobset-replicated-job-0", ns).
+				Suspend(false).
+				JobLabels(map[string]string{jobset.ReplicatedJobNameKey: replicatedJobName}).
+				JobAnnotations(map[string]string{constants.ExecutionAttemptsKey: "2"}).
+				PodAnnotations(map[string]string{"foo": "bar", constants.ExecutionAttemptsKey: "2"}).
+				Obj(),
+		},
+		{
+			name:                    "resume job with ExecutionAttemptsTracking disabled does not update execution-attempt annotations",
+			enableExecutionAttempts: false,
+			js:                      testutils.MakeJobSet(jobSetName, ns).SetExecutionAttempts(2).Obj(),
+			job: func() *batchv1.Job {
+				j := testutils.MakeJob("test-jobset-replicated-job-0", ns).Suspend(true).JobLabels(map[string]string{jobset.ReplicatedJobNameKey: replicatedJobName}).Obj()
+				j.Status.StartTime = &metav1.Time{Time: time.Now()}
+				return j
+			}(),
+			replicatedJobTemplateMap: map[string]corev1.PodTemplateSpec{
+				replicatedJobName: {
+					ObjectMeta: metav1.ObjectMeta{
+						Annotations: map[string]string{"foo": "bar"},
+					},
+				},
+			},
+			want: testutils.MakeJob("test-jobset-replicated-job-0", ns).
+				Suspend(false).
+				JobLabels(map[string]string{jobset.ReplicatedJobNameKey: replicatedJobName}).
+				PodAnnotations(map[string]string{"foo": "bar"}).
+				Obj(),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.ExecutionAttemptsTracking, tc.enableExecutionAttempts)
+			localScheme := runtime.NewScheme()
+			utilruntime.Must(jobset.AddToScheme(localScheme))
+			utilruntime.Must(batchv1.AddToScheme(localScheme))
+			utilruntime.Must(corev1.AddToScheme(localScheme))
+
+			fakeClient := fake.NewClientBuilder().WithScheme(localScheme).WithObjects(tc.job).WithStatusSubresource(&batchv1.Job{}).Build()
+			r := &JobSetReconciler{
+				Client: fakeClient,
+				Scheme: localScheme,
+			}
+			err := r.resumeJob(context.Background(), tc.js, tc.job, tc.replicatedJobTemplateMap)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			// Verify the job was updated correctly.
+			var actual batchv1.Job
+			if err := fakeClient.Get(context.Background(), client.ObjectKey{Name: tc.job.Name, Namespace: tc.job.Namespace}, &actual); err != nil {
+				t.Fatalf("failed to get job: %v", err)
+			}
+			if diff := cmp.Diff(tc.want, &actual, cmpopts.IgnoreFields(batchv1.Job{}, "TypeMeta", "ResourceVersion", "Status")); diff != "" {
+				t.Errorf("unexpected job mutation (+got/-want): %s", diff)
+			}
+			if actual.Status.StartTime != nil {
+				t.Errorf("expected job start time to be nil, got: %v", actual.Status.StartTime)
+			}
+		})
+	}
+}
+
 func TestUpdateConditions(t *testing.T) {
 	var (
 		jobSetName        = "test-jobset"
@@ -1148,7 +1332,7 @@ func TestUpdateConditions(t *testing.T) {
 					Replicas(1).
 					Obj()).
 				Conditions([]metav1.Condition{
-					// JobSet is currrently suspended.
+					// JobSet is currently suspended.
 					{
 						Type:    string(jobset.JobSetSuspended),
 						Reason:  constants.JobSetSuspendedReason,
@@ -1230,6 +1414,34 @@ func TestUpdateConditions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestUpdateConditionExclusiveConditionTransitionTime(t *testing.T) {
+	inProgressSince := metav1.NewTime(time.Now().Add(-time.Hour).Truncate(time.Second))
+	js := testutils.MakeJobSet("test-jobset", "default").
+		Conditions([]metav1.Condition{
+			{
+				Type:               string(jobset.JobSetStartupPolicyInProgress),
+				Reason:             constants.InOrderStartupPolicyInProgressReason,
+				Message:            constants.InOrderStartupPolicyInProgressMessage,
+				Status:             metav1.ConditionTrue,
+				LastTransitionTime: inProgressSince,
+			},
+		}).Obj()
+
+	setInOrderStartupPolicyCompletedCondition(js, &statusUpdateOpts{})
+
+	inProgress := apimeta.FindStatusCondition(js.Status.Conditions, string(jobset.JobSetStartupPolicyInProgress))
+	completed := apimeta.FindStatusCondition(js.Status.Conditions, string(jobset.JobSetStartupPolicyCompleted))
+	if inProgress == nil || completed == nil {
+		t.Fatalf("expected both startup policy conditions, got %v", js.Status.Conditions)
+	}
+	if inProgress.Status != metav1.ConditionFalse {
+		t.Errorf("expected %s to be False, got %s", inProgress.Type, inProgress.Status)
+	}
+	if !inProgress.LastTransitionTime.After(inProgressSince.Time) {
+		t.Errorf("expected %s LastTransitionTime to move past %v when its status changed, got %v", inProgress.Type, inProgressSince, inProgress.LastTransitionTime)
 	}
 }
 
@@ -1660,6 +1872,7 @@ type makeJobArgs struct {
 	jobIdx                int
 	restarts              int
 	jobRestartAttempt     int
+	executionAttempts     int
 	omitJobRestartAttempt bool
 	topology              string
 	nodeSelectorStrategy  bool
@@ -1686,6 +1899,9 @@ func makeJob(args *makeJobArgs) *testutils.JobWrapper {
 		jobset.JobIndexKey:           strconv.Itoa(args.jobIdx),
 		constants.RestartsKey:        strconv.Itoa(args.restarts),
 		jobset.JobKey:                jobHashKey(args.ns, args.jobName),
+	}
+	if features.Enabled(features.ExecutionAttemptsTracking) {
+		annotations[constants.ExecutionAttemptsKey] = strconv.Itoa(args.executionAttempts)
 	}
 	if !args.omitJobRestartAttempt {
 		labels[constants.JobRestartAttemptKey] = strconv.Itoa(args.jobRestartAttempt)
@@ -1860,6 +2076,124 @@ func TestCreateHeadlessSvcIfNecessary(t *testing.T) {
 			}
 			if tc.expectServiceCreate && servicesCreated != 1 {
 				t.Errorf("expected 1 service to be created, got %d created services", servicesCreated)
+			}
+		})
+	}
+}
+
+func TestCreateHeadlessSvcIfNecessaryUpdatesExistingPorts(t *testing.T) {
+	_, ctx := ktesting.NewTestContext(t)
+	scheme := runtime.NewScheme()
+	utilruntime.Must(jobset.AddToScheme(scheme))
+	utilruntime.Must(corev1.AddToScheme(scheme))
+
+	js := testutils.MakeJobSet("test-jobset", "default").EnableDNSHostnames(true).Obj()
+	js.Spec.ReplicatedJobs = []jobset.ReplicatedJob{{
+		Name: "rjob",
+		Template: batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{
+			Spec: corev1.PodSpec{Containers: []corev1.Container{
+				{Name: "c", Ports: []corev1.ContainerPort{{ContainerPort: 8080}}},
+			}},
+		}}},
+	}}
+
+	// Existing controller-owned headless service created without ports (pre-upgrade).
+	existing := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-jobset", Namespace: "default"},
+		Spec:       corev1.ServiceSpec{ClusterIP: corev1.ClusterIPNone},
+	}
+	require.NoError(t, ctrl.SetControllerReference(js, existing, scheme))
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(existing).Build()
+	r := &JobSetReconciler{Client: fakeClient, Scheme: scheme, Record: events.NewFakeRecorder(32)}
+
+	require.NoError(t, r.createHeadlessSvcIfNecessary(ctx, js))
+
+	var got corev1.Service
+	require.NoError(t, fakeClient.Get(ctx, types.NamespacedName{Name: "test-jobset", Namespace: "default"}, &got))
+	want := []corev1.ServicePort{
+		{Name: "tcp-8080", Port: 8080, TargetPort: intstr.FromInt32(8080), Protocol: corev1.ProtocolTCP},
+	}
+	assert.Empty(t, cmp.Diff(want, got.Spec.Ports), "unexpected service ports")
+}
+
+func TestHeadlessSvcPorts(t *testing.T) {
+	container := func(ports ...corev1.ContainerPort) corev1.Container {
+		return corev1.Container{Name: "c", Ports: ports}
+	}
+	jsWith := func(containers ...corev1.Container) *jobset.JobSet {
+		return &jobset.JobSet{
+			Spec: jobset.JobSetSpec{
+				ReplicatedJobs: []jobset.ReplicatedJob{
+					{Template: batchv1.JobTemplateSpec{
+						Spec: batchv1.JobSpec{
+							Template: corev1.PodTemplateSpec{
+								Spec: corev1.PodSpec{Containers: containers},
+							},
+						},
+					}},
+				},
+			},
+		}
+	}
+
+	tests := []struct {
+		name   string
+		jobSet *jobset.JobSet
+		want   []corev1.ServicePort
+	}{
+		{
+			name:   "no container ports",
+			jobSet: jsWith(container()),
+			want:   nil,
+		},
+		{
+			name: "single port defaults to TCP",
+			jobSet: jsWith(container(
+				corev1.ContainerPort{ContainerPort: 8080},
+			)),
+			want: []corev1.ServicePort{
+				{Name: "tcp-8080", Port: 8080, TargetPort: intstr.FromInt32(8080), Protocol: corev1.ProtocolTCP},
+			},
+		},
+		{
+			name: "duplicate port and protocol are deduplicated",
+			jobSet: jsWith(
+				container(corev1.ContainerPort{ContainerPort: 8080, Protocol: corev1.ProtocolTCP}),
+				container(corev1.ContainerPort{ContainerPort: 8080, Protocol: corev1.ProtocolTCP}),
+			),
+			want: []corev1.ServicePort{
+				{Name: "tcp-8080", Port: 8080, TargetPort: intstr.FromInt32(8080), Protocol: corev1.ProtocolTCP},
+			},
+		},
+		{
+			name: "same port number with different protocols are kept",
+			jobSet: jsWith(container(
+				corev1.ContainerPort{ContainerPort: 53, Protocol: corev1.ProtocolTCP},
+				corev1.ContainerPort{ContainerPort: 53, Protocol: corev1.ProtocolUDP},
+			)),
+			want: []corev1.ServicePort{
+				{Name: "tcp-53", Port: 53, TargetPort: intstr.FromInt32(53), Protocol: corev1.ProtocolTCP},
+				{Name: "udp-53", Port: 53, TargetPort: intstr.FromInt32(53), Protocol: corev1.ProtocolUDP},
+			},
+		},
+		{
+			name: "zero container port is skipped",
+			jobSet: jsWith(container(
+				corev1.ContainerPort{ContainerPort: 0},
+				corev1.ContainerPort{ContainerPort: 9090},
+			)),
+			want: []corev1.ServicePort{
+				{Name: "tcp-9090", Port: 9090, TargetPort: intstr.FromInt32(9090), Protocol: corev1.ProtocolTCP},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := headlessSvcPorts(tc.jobSet)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("unexpected ports (-want/+got): %s", diff)
 			}
 		})
 	}
@@ -2298,6 +2632,633 @@ func TestSyncJobScaling(t *testing.T) {
 			}
 			if !tc.expectPatch && patchesSent > 0 {
 				t.Errorf("Expected no patches to be sent, but got %d", patchesSent)
+			}
+		})
+	}
+}
+
+func TestSyncExecutionAttempts(t *testing.T) {
+	tests := []struct {
+		name              string
+		enableFeatureGate bool
+		js                *jobset.JobSet
+		activeJobs        []*batchv1.Job
+		successfulJobs    []*batchv1.Job
+		wantAttempts      *int32
+	}{
+		{
+			name:              "new jobset initializes ExecutionAttempts to 0",
+			enableFeatureGate: true,
+			js:                testutils.MakeJobSet("test-js", "default").Obj(),
+			activeJobs:        nil,
+			wantAttempts:      ptr.To(int32(0)),
+		},
+		{
+			name:              "running jobset with Restarts > 0 initializes ExecutionAttempts to Restarts",
+			enableFeatureGate: true,
+			js: func() *jobset.JobSet {
+				js := testutils.MakeJobSet("test-js", "default").Obj()
+				js.Status.Restarts = 3
+				return js
+			}(),
+			activeJobs:   nil,
+			wantAttempts: ptr.To(int32(3)),
+		},
+		{
+			name:              "resuming jobset after upgrade with Restarts > 0 initializes to Restarts + 1",
+			enableFeatureGate: true,
+			js: func() *jobset.JobSet {
+				js := testutils.MakeJobSet("test-js", "default").Obj()
+				js.Spec.Suspend = ptr.To(false)
+				js.Status.Restarts = 2
+				js.Status.Conditions = []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetSuspended),
+						Status: metav1.ConditionTrue,
+					},
+				}
+				return js
+			}(),
+			activeJobs:   nil,
+			wantAttempts: ptr.To(int32(3)),
+		},
+		{
+			name:              "resuming jobset after upgrade with Restarts == 0 initializes to 0",
+			enableFeatureGate: true,
+			js: func() *jobset.JobSet {
+				js := testutils.MakeJobSet("test-js", "default").Obj()
+				js.Spec.Suspend = ptr.To(false)
+				js.Status.Restarts = 0
+				js.Status.Conditions = []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetSuspended),
+						Status: metav1.ConditionTrue,
+					},
+				}
+				return js
+			}(),
+			activeJobs: []*batchv1.Job{
+				{
+					Spec: batchv1.JobSpec{
+						Suspend: ptr.To(true),
+					},
+				},
+			},
+			wantAttempts: ptr.To(int32(0)),
+		},
+		{
+			name:              "currently suspended jobset does not initialize ExecutionAttempts yet",
+			enableFeatureGate: true,
+			js: func() *jobset.JobSet {
+				js := testutils.MakeJobSet("test-js", "default").Obj()
+				js.Spec.Suspend = ptr.To(true)
+				return js
+			}(),
+			activeJobs:   nil,
+			wantAttempts: nil,
+		},
+		{
+			name:              "standard resume increments ExecutionAttempts when all active jobs are suspended",
+			enableFeatureGate: true,
+			js: func() *jobset.JobSet {
+				js := testutils.MakeJobSet("test-js", "default").Obj()
+				js.Spec.Suspend = ptr.To(false)
+				js.Status.ExecutionAttempts = ptr.To(int32(1))
+				js.Status.Conditions = []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetSuspended),
+						Status: metav1.ConditionTrue,
+					},
+				}
+				return js
+			}(),
+			activeJobs: []*batchv1.Job{
+				{
+					ObjectMeta: metav1.ObjectMeta{
+						Annotations: map[string]string{
+							constants.ExecutionAttemptsKey: "1",
+						},
+					},
+					Spec: batchv1.JobSpec{
+						Suspend: ptr.To(true),
+					},
+				},
+			},
+			wantAttempts: ptr.To(int32(2)),
+		},
+		{
+			name:              "reconcile retry after resume status update does not double increment when child jobs still carry previous attempt",
+			enableFeatureGate: true,
+			js: func() *jobset.JobSet {
+				js := testutils.MakeJobSet("test-js", "default").Obj()
+				js.Spec.Suspend = ptr.To(false)
+				js.Status.ExecutionAttempts = ptr.To(int32(2)) // already incremented to 2 on previous reconcile attempt
+				js.Status.Conditions = []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetSuspended),
+						Status: metav1.ConditionTrue,
+					},
+				}
+				return js
+			}(),
+			activeJobs: []*batchv1.Job{
+				{
+					ObjectMeta: metav1.ObjectMeta{
+						Annotations: map[string]string{
+							constants.ExecutionAttemptsKey: "1", // child job still has attempt 1
+						},
+					},
+					Spec: batchv1.JobSpec{
+						Suspend: ptr.To(true),
+					},
+				},
+			},
+			wantAttempts: ptr.To(int32(2)), // should stay 2, not increment to 3
+		},
+		{
+			name:              "reconcile retry for initially suspended JobSet does not increment to 1 when child jobs are unannotated",
+			enableFeatureGate: true,
+			js: func() *jobset.JobSet {
+				js := testutils.MakeJobSet("test-js", "default").Obj()
+				js.Spec.Suspend = ptr.To(false)
+				js.Status.ExecutionAttempts = ptr.To(int32(0)) // initialized to 0 on first resume reconcile
+				js.Status.Conditions = []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetSuspended),
+						Status: metav1.ConditionTrue,
+					},
+				}
+				return js
+			}(),
+			activeJobs: []*batchv1.Job{
+				{
+					Spec: batchv1.JobSpec{
+						Suspend: ptr.To(true),
+					},
+				},
+			},
+			wantAttempts: ptr.To(int32(0)),
+		},
+		{
+			name:              "standard resume does not increment when in-order startup is in progress (some jobs unsuspended)",
+			enableFeatureGate: true,
+			js: func() *jobset.JobSet {
+				js := testutils.MakeJobSet("test-js", "default").Obj()
+				js.Spec.Suspend = ptr.To(false)
+				js.Status.ExecutionAttempts = ptr.To(int32(2))
+				js.Status.Conditions = []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetSuspended),
+						Status: metav1.ConditionTrue,
+					},
+				}
+				return js
+			}(),
+			activeJobs: []*batchv1.Job{
+				{
+					Spec: batchv1.JobSpec{
+						Suspend: ptr.To(false), // already unsuspended
+					},
+				},
+				{
+					Spec: batchv1.JobSpec{
+						Suspend: ptr.To(true), // still suspended
+					},
+				},
+			},
+			wantAttempts: ptr.To(int32(2)),
+		},
+		{
+			name:              "reconcile retry for upgraded JobSet with Restarts > 0 does not increment beyond initialized attempt when child jobs are unannotated",
+			enableFeatureGate: true,
+			js: func() *jobset.JobSet {
+				js := testutils.MakeJobSet("test-js", "default").Obj()
+				js.Spec.Suspend = ptr.To(false)
+				js.Status.Restarts = 2
+				js.Status.ExecutionAttempts = ptr.To(int32(3)) // initialized to Restarts+1 on first resume reconcile
+				js.Status.Conditions = []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetSuspended),
+						Status: metav1.ConditionTrue,
+					},
+				}
+				return js
+			}(),
+			activeJobs: []*batchv1.Job{
+				{
+					Spec: batchv1.JobSpec{
+						Suspend: ptr.To(true),
+					},
+				},
+			},
+			wantAttempts: ptr.To(int32(3)),
+		},
+		{
+			name:              "in-order startup resume does not increment when active job was created suspended (unannotated) and previous job succeeded",
+			enableFeatureGate: true,
+			js: func() *jobset.JobSet {
+				js := testutils.MakeJobSet("test-js", "default").Obj()
+				js.Spec.Suspend = ptr.To(false)
+				js.Status.ExecutionAttempts = ptr.To(int32(2))
+				js.Status.Conditions = []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetSuspended),
+						Status: metav1.ConditionTrue,
+					},
+				}
+				return js
+			}(),
+			successfulJobs: []*batchv1.Job{
+				{
+					Spec: batchv1.JobSpec{
+						Suspend: ptr.To(false), // completed in earlier stepped reconcile
+					},
+				},
+			},
+			activeJobs: []*batchv1.Job{
+				{
+					Spec: batchv1.JobSpec{
+						Suspend: ptr.To(true), // still suspended, unannotated
+					},
+				},
+			},
+			wantAttempts: ptr.To(int32(2)),
+		},
+		{
+			name:              "standard resume increments when active job has current attempt annotation alongside completed successful jobs",
+			enableFeatureGate: true,
+			js: func() *jobset.JobSet {
+				js := testutils.MakeJobSet("test-js", "default").Obj()
+				js.Spec.Suspend = ptr.To(false)
+				js.Status.ExecutionAttempts = ptr.To(int32(2))
+				js.Status.Conditions = []metav1.Condition{
+					{
+						Type:   string(jobset.JobSetSuspended),
+						Status: metav1.ConditionTrue,
+					},
+				}
+				return js
+			}(),
+			successfulJobs: []*batchv1.Job{
+				{
+					Spec: batchv1.JobSpec{
+						Suspend: ptr.To(false), // completed in earlier stage
+					},
+				},
+			},
+			activeJobs: []*batchv1.Job{
+				{
+					ObjectMeta: metav1.ObjectMeta{
+						Annotations: map[string]string{
+							constants.ExecutionAttemptsKey: "2",
+						},
+					},
+					Spec: batchv1.JobSpec{
+						Suspend: ptr.To(true), // suspended during attempt 2, now resuming for attempt 3
+					},
+				},
+			},
+			wantAttempts: ptr.To(int32(3)),
+		},
+		{
+			name:              "feature gate disabled leaves ExecutionAttempts nil",
+			enableFeatureGate: false,
+			js: func() *jobset.JobSet {
+				js := testutils.MakeJobSet("test-js", "default").Obj()
+				js.Status.Restarts = 3
+				return js
+			}(),
+			activeJobs:   nil,
+			wantAttempts: nil,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.ExecutionAttemptsTracking, tc.enableFeatureGate)
+			localScheme := runtime.NewScheme()
+			utilruntime.Must(jobset.AddToScheme(localScheme))
+			utilruntime.Must(batchv1.AddToScheme(localScheme))
+			utilruntime.Must(corev1.AddToScheme(localScheme))
+
+			fakeClient := fake.NewClientBuilder().WithScheme(localScheme).WithObjects(tc.js).WithStatusSubresource(tc.js).Build()
+			r := &JobSetReconciler{
+				Client: fakeClient,
+				Scheme: localScheme,
+				Record: events.NewFakeRecorder(10),
+			}
+
+			updateStatusOpts := &statusUpdateOpts{}
+			childJobs := &childJobs{
+				active:     tc.activeJobs,
+				successful: tc.successfulJobs,
+			}
+			err := r.syncExecutionAttempts(context.TODO(), tc.js, childJobs, updateStatusOpts)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if diff := cmp.Diff(tc.wantAttempts, tc.js.Status.ExecutionAttempts); diff != "" {
+				t.Errorf("unexpected ExecutionAttempts (-want,+got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestDeleteSchedulingObjectsForFinishedJobSet(t *testing.T) {
+	features.SetFeatureGateDuringTest(t, features.JobSetWorkloadAwareSchedulingAPI, true)
+
+	scheme := runtime.NewScheme()
+	utilruntime.Must(jobset.AddToScheme(scheme))
+	utilruntime.Must(batchv1.AddToScheme(scheme))
+	utilruntime.Must(corev1.AddToScheme(scheme))
+	utilruntime.Must(schedulingv1beta1.AddToScheme(scheme))
+
+	js := testutils.MakeJobSet("finished-js", "default").
+		SuccessPolicy(&jobset.SuccessPolicy{Operator: jobset.OperatorAll}).
+		ReplicatedJob(testutils.MakeReplicatedJob("workers").
+			Replicas(1).
+			Job(testutils.MakeJobTemplate("", "").
+				Parallelism(1).
+				PodSpec(testutils.TestPodSpec).
+				Obj()).
+			Obj()).
+		Obj()
+	js.UID = "finished-uid"
+	js.Spec.Scheduling = &jobset.JobSetScheduling{}
+
+	workload, err := buildWorkload(js)
+	if err != nil {
+		t.Fatalf("building workload: %v", err)
+	}
+	workload.OwnerReferences = nil
+	if err := ctrl.SetControllerReference(js, workload, scheme); err != nil {
+		t.Fatalf("setting workload owner reference: %v", err)
+	}
+
+	pg := &schedulingv1beta1.PodGroup{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      js.Name,
+			Namespace: js.Namespace,
+			// reconcileSchedulingObjects labels every PodGroup it creates with the owning
+			// JobSet, which is how deleteSchedulingObjects selects them.
+			Labels: map[string]string{jobset.JobSetNameKey: js.Name},
+		},
+	}
+	if err := ctrl.SetControllerReference(js, pg, scheme); err != nil {
+		t.Fatalf("setting podgroup owner reference: %v", err)
+	}
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(js, workload, pg).Build()
+	r := &JobSetReconciler{
+		Client: fakeClient,
+		Scheme: scheme,
+		Record: events.NewFakeRecorder(32),
+	}
+
+	// Verify scheduling objects exist before deletion.
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(workload), &schedulingv1beta1.Workload{}); err != nil {
+		t.Fatalf("expected workload to exist before deletion, got err=%v", err)
+	}
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pg), &schedulingv1beta1.PodGroup{}); err != nil {
+		t.Fatalf("expected podgroup to exist before deletion, got err=%v", err)
+	}
+
+	// Delete scheduling objects (this is what reconcile now calls for finished JobSets).
+	if err := r.deleteSchedulingObjects(context.Background(), js); err != nil {
+		t.Fatalf("deleteSchedulingObjects returned unexpected error: %v", err)
+	}
+
+	// Verify scheduling objects are deleted.
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(workload), &schedulingv1beta1.Workload{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected workload to be deleted, got err=%v", err)
+	}
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pg), &schedulingv1beta1.PodGroup{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected podgroup to be deleted, got err=%v", err)
+	}
+}
+
+func TestMergeContainerResourcesDeepCopy(t *testing.T) {
+	template := []corev1.Container{{Name: "main", Resources: corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")},
+		Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")},
+		Claims:   []corev1.ResourceClaim{{Name: "claim"}},
+	}}}
+	original := template[0].DeepCopy()
+	job := []corev1.Container{{Name: "main"}}
+	merged, changed := mergeContainerResources(job, template)
+	require.True(t, changed)
+	replica, _ := mergeContainerResources(job, template)
+	merged[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("3")
+	merged[0].Resources.Limits[corev1.ResourceCPU] = resource.MustParse("4")
+	merged[0].Resources.Claims[0].Name = "other"
+	assert.Equal(t, *original, template[0], "template resources must not alias the result")
+	assert.Equal(t, *original, replica[0], "replicas must not share resource maps or claim slices")
+	assert.Empty(t, job[0].Resources, "the input Job must remain unchanged")
+}
+
+func TestResumeJobResourcePropagationEvents(t *testing.T) {
+	invalidErr := apierrors.NewInvalid(
+		schema.GroupKind{Group: batchv1.GroupName, Kind: "Job"},
+		"test-job",
+		field.ErrorList{field.Invalid(field.NewPath("spec", "template", "spec", "containers"), nil, "resources are immutable")},
+	)
+	nonInvalidErr := apierrors.NewConflict(
+		schema.GroupResource{Group: batchv1.GroupName, Resource: "jobs"},
+		"test-job",
+		errors.New("the object has been modified"),
+	)
+	tests := []struct {
+		name       string
+		enableGate bool
+		change     string
+		updateErr  error
+		wantEvent  bool
+	}{
+		{name: "changed container requests", enableGate: true, change: "requests", updateErr: invalidErr, wantEvent: true},
+		{name: "changed container limits", enableGate: true, change: "limits", updateErr: invalidErr, wantEvent: true},
+		{name: "changed container claim references", enableGate: true, change: "claims", updateErr: invalidErr, wantEvent: true},
+		{name: "changed init container resources", enableGate: true, change: "init", updateErr: invalidErr, wantEvent: true},
+		{name: "unchanged resources", enableGate: true, updateErr: invalidErr},
+		{name: "gate disabled", change: "requests", updateErr: invalidErr},
+		{name: "successful propagation", enableGate: true, change: "requests"},
+		{name: "non-invalid update error", enableGate: true, change: "requests", updateErr: nonInvalidErr},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			features.SetFeatureGateDuringTest(t, features.MutablePodResourcesForSuspendedJobSets, tc.enableGate)
+			localScheme := runtime.NewScheme()
+			utilruntime.Must(batchv1.AddToScheme(localScheme))
+			js := testutils.MakeJobSet("test-jobset", "default").Obj()
+			job := testutils.MakeJob("test-job", "default").Suspend(true).
+				JobLabels(map[string]string{jobset.ReplicatedJobNameKey: "rjob"}).Obj()
+			job.Spec.Template.Spec.Containers = []corev1.Container{{Name: "main"}}
+			job.Spec.Template.Spec.InitContainers = []corev1.Container{{Name: "init"}}
+			template := job.Spec.Template.DeepCopy()
+			switch tc.change {
+			case "requests":
+				template.Spec.Containers[0].Resources.Requests = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")}
+			case "limits":
+				template.Spec.Containers[0].Resources.Limits = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")}
+			case "claims":
+				template.Spec.Containers[0].Resources.Claims = []corev1.ResourceClaim{{Name: "claim"}}
+			case "init":
+				template.Spec.InitContainers[0].Resources.Requests = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")}
+			}
+			wantTemplate := job.Spec.Template.DeepCopy()
+			if tc.enableGate {
+				wantTemplate = template
+			}
+			updateCalled := false
+			fakeClient := fake.NewClientBuilder().WithScheme(localScheme).WithObjects(job).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+						updateCalled = true
+						updated := obj.(*batchv1.Job)
+						assert.False(t, ptr.Deref(updated.Spec.Suspend, true))
+						assert.Equal(t, wantTemplate.Spec.Containers, updated.Spec.Template.Spec.Containers)
+						assert.Equal(t, wantTemplate.Spec.InitContainers, updated.Spec.Template.Spec.InitContainers)
+						if tc.updateErr != nil {
+							return tc.updateErr
+						}
+						return c.Update(ctx, obj, opts...)
+					},
+				}).Build()
+			recorder := events.NewFakeRecorder(10)
+			r := &JobSetReconciler{Client: fakeClient, Scheme: localScheme, Record: recorder}
+			err := r.resumeJob(context.Background(), js, job, map[string]corev1.PodTemplateSpec{"rjob": *template})
+			assert.ErrorIs(t, err, tc.updateErr)
+			assert.True(t, updateCalled)
+			select {
+			case event := <-recorder.Events:
+				require.True(t, tc.wantEvent, "unexpected event: %s", event)
+				assert.Contains(t, event, corev1.EventTypeWarning+" "+constants.FailedResourcePropagationReason)
+				assert.Contains(t, event, job.Name)
+				assert.Contains(t, event, tc.updateErr.Error())
+			default:
+				assert.False(t, tc.wantEvent, "expected resource propagation warning")
+			}
+		})
+	}
+}
+
+func TestMergeContainerResources(t *testing.T) {
+	cpu1 := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")}
+	cpu2 := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")}
+	claims := []corev1.ResourceClaim{{Name: "original-claim"}}
+	updatedClaims := []corev1.ResourceClaim{{Name: "updated-claim"}}
+
+	tests := []struct {
+		name               string
+		jobContainers      []corev1.Container
+		templateContainers []corev1.Container
+		want               []corev1.Container
+		wantChanged        bool
+	}{
+		{
+			name:               "no job containers is a no-op",
+			jobContainers:      nil,
+			templateContainers: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu2}}},
+			want:               nil,
+			wantChanged:        false,
+		},
+		{
+			name: "no change when job and template resources are equal",
+			jobContainers: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+			},
+			templateContainers: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+			},
+			want: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+			},
+			wantChanged: false,
+		},
+		{
+			name: "resources updated for container matched by name",
+			jobContainers: []corev1.Container{
+				{Name: "c", Image: "image:v1", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+			},
+			templateContainers: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu2}},
+			},
+			want: []corev1.Container{
+				{Name: "c", Image: "image:v1", Resources: corev1.ResourceRequirements{Requests: cpu2}},
+			},
+			wantChanged: true,
+		},
+		{
+			name: "resource claim references are updated even when requests are unchanged",
+			jobContainers: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1, Claims: claims}},
+			},
+			templateContainers: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1, Claims: updatedClaims}},
+			},
+			want: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1, Claims: updatedClaims}},
+			},
+			wantChanged: true,
+		},
+		{
+			name:          "nil and empty resource maps and claim references are equivalent",
+			jobContainers: []corev1.Container{{Name: "c"}},
+			templateContainers: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{}, Limits: corev1.ResourceList{}, Claims: []corev1.ResourceClaim{},
+			}}},
+			want: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{}, Limits: corev1.ResourceList{}, Claims: []corev1.ResourceClaim{},
+			}}},
+			wantChanged: false,
+		},
+		{
+			name:          "equivalent resource quantities are unchanged",
+			jobContainers: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1}}},
+			templateContainers: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1000m")},
+			}}},
+			want: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1000m")},
+			}}},
+			wantChanged: false,
+		},
+		{
+			name: "container with no match in template is left unchanged",
+			jobContainers: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+			},
+			templateContainers: []corev1.Container{
+				{Name: "other", Resources: corev1.ResourceRequirements{Requests: cpu2}},
+			},
+			want: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+			},
+			wantChanged: false,
+		},
+		{
+			name: "only containers matched by name are updated, others are left as-is",
+			jobContainers: []corev1.Container{
+				{Name: "init", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+			},
+			templateContainers: []corev1.Container{
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu2}},
+			},
+			want: []corev1.Container{
+				{Name: "init", Resources: corev1.ResourceRequirements{Requests: cpu1}},
+				{Name: "c", Resources: corev1.ResourceRequirements{Requests: cpu2}},
+			},
+			wantChanged: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, changed := mergeContainerResources(tc.jobContainers, tc.templateContainers)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("mergeContainerResources() mismatch (-want +got):\n%s", diff)
+			}
+			if changed != tc.wantChanged {
+				t.Errorf("mergeContainerResources() changed = %v, want %v", changed, tc.wantChanged)
 			}
 		})
 	}

@@ -26,6 +26,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	apivalidation "k8s.io/apimachinery/pkg/api/validation"
@@ -43,6 +44,7 @@ import (
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
 	"sigs.k8s.io/jobset/pkg/controllers"
 	"sigs.k8s.io/jobset/pkg/features"
+	jobsetutil "sigs.k8s.io/jobset/pkg/util"
 	"sigs.k8s.io/jobset/pkg/util/placement"
 )
 
@@ -70,6 +72,10 @@ const (
 	// Error message returned by JobSet validation if the network subdomain
 	// will be longer than 63 characters.
 	subdomainTooLongErrMsg = ".spec.network.subdomain is too long, must be less than 63 characters"
+
+	// Error message returned by JobSet validation if exclusive placement is
+	// combined with spec.scheduling.
+	exclusivePlacementWithSchedulingErrMsg = "cannot be used together with spec.scheduling"
 
 	// maxReplicasPerReplicatedJob limits the number of replicas when using the RestartJob action.
 	// The limit is based on the 1024 MaxItems of the JobRestarts field in ReplicatedJobStatus.
@@ -158,6 +164,31 @@ func (j *jobSetWebhook) Default(ctx context.Context, js *jobset.JobSet) error {
 		}
 	}
 
+	// Scheduling defaulting is gated behind JobSetWorkloadAwareSchedulingAPI so
+	// that a JobSet with spec.scheduling set (which ValidateCreate rejects when
+	// the gate is disabled) is not otherwise mutated by this webhook.
+	if features.Enabled(features.JobSetWorkloadAwareSchedulingAPI) {
+		// Default scheduling policy to Gang when scheduling block is present but
+		// policy is nil. The top-level (composite) schedulingPolicy is left unset
+		// when replicatedJobs is set, since the two are mutually exclusive (see
+		// validateScheduling). Top-level scheduling combined with sequenced startup
+		// (DependsOn or InOrder) is rejected at admission by a CEL rule on the CRD,
+		// so there is no need to special-case it here.
+		if js.Spec.Scheduling != nil && js.Spec.Scheduling.SchedulingPolicy == nil &&
+			len(js.Spec.Scheduling.ReplicatedJobs) == 0 {
+			js.Spec.Scheduling.SchedulingPolicy = &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
+				Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+			}
+		}
+		// Gang minCount is intentionally NOT defaulted here. A webhook-materialized
+		// minCount could not be lowered while the JobSet is running, which would
+		// permanently block an ElasticJobSet from scaling down. Instead the controller computes
+		// minCount from the live represented pod count during compilation and
+		// patches PodGroup.spec.minCount in place as parallelism scales. A
+		// minCount left unset (0) in spec is treated as "controller-computed";
+		// any explicit non-zero value is the user's fixed quorum.
+	}
+
 	return nil
 }
 
@@ -174,6 +205,12 @@ func (j *jobSetWebhook) ValidateCreate(ctx context.Context, js *jobset.JobSet) (
 		if js.Spec.FailurePolicy != nil && js.Spec.FailurePolicy.RestartStrategy == jobset.InPlaceRestart {
 			allErrs = append(allErrs, fmt.Errorf("InPlaceRestart restart strategy cannot be set when InPlaceRestart feature gate is disabled"))
 		}
+	}
+
+	// Validate JobSetActiveDeadlineSeconds feature gate.
+	// activeDeadlineSeconds should be settable only when the feature gate is enabled.
+	if !features.Enabled(features.JobSetActiveDeadlineSeconds) && js.Spec.ActiveDeadlineSeconds != nil {
+		allErrs = append(allErrs, field.Invalid(field.NewPath("spec", "activeDeadlineSeconds"), *js.Spec.ActiveDeadlineSeconds, "cannot be set when JobSetActiveDeadlineSeconds feature gate is disabled"))
 	}
 
 	// Validate that depends On can't be set for the first replicated job.
@@ -216,7 +253,6 @@ func (j *jobSetWebhook) ValidateCreate(ctx context.Context, js *jobset.JobSet) (
 	// Validate each replicatedJob.
 	for rJobIdx, rJob := range js.Spec.ReplicatedJobs {
 		fieldPath := field.NewPath("spec", "replicatedJobs").Index(rJobIdx)
-		rJobNames.Insert(rJob.Name)
 
 		var parallelism int32 = 1
 		if rJob.Template.Spec.Parallelism != nil {
@@ -263,6 +299,9 @@ func (j *jobSetWebhook) ValidateCreate(ctx context.Context, js *jobset.JobSet) (
 				allErrs = append(allErrs, fmt.Errorf("replicatedJob: %s cannot depend on replicatedJob: %s", rJob.Name, dependOnItem.Name))
 			}
 		}
+		// Record the name only after checking DependsOn, so a ReplicatedJob
+		// cannot depend on itself.
+		rJobNames.Insert(rJob.Name)
 
 		// Validate in-place restart.
 		if features.Enabled(features.InPlaceRestart) && js.Spec.FailurePolicy != nil && js.Spec.FailurePolicy.RestartStrategy == jobset.InPlaceRestart {
@@ -305,6 +344,12 @@ func (j *jobSetWebhook) ValidateCreate(ctx context.Context, js *jobset.JobSet) (
 	// Validate VolumeClaimPolicies, if set.
 	if len(js.Spec.VolumeClaimPolicies) > 0 {
 		allErrs = append(allErrs, j.validateVolumeClaimPolicies(ctx, js, jobSetNameForValidation, js.Spec.VolumeClaimPolicies)...)
+	}
+
+	// Validate scheduling configuration.
+	allErrs = append(allErrs, validateScheduling(ctx, js, rJobNames)...)
+	for _, fe := range validateExclusivePlacementWithScheduling(js) {
+		allErrs = append(allErrs, fe)
 	}
 
 	return nil, invalidError(js.Name, allErrs)
@@ -360,6 +405,12 @@ func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, oldJs, newJs *jobset
 						if newRJob.Template.Spec.Parallelism != nil && newRJob.Template.Spec.Completions != nil && *newRJob.Template.Spec.Parallelism != *newRJob.Template.Spec.Completions {
 							errs = append(errs, field.Invalid(rJobPath.Child("completions"), *newRJob.Template.Spec.Completions, "completions must be equal to parallelism for Elastic Indexed Jobs"))
 						}
+						// Scaling the coordinator's ReplicatedJob must keep the pod that spec.coordinator points at, as the create path requires.
+						if completionsChanged && newJs.Spec.Coordinator != nil && newJs.Spec.Coordinator.ReplicatedJob == newRJob.Name {
+							if err := validateCoordinator(newJs); err != nil {
+								errs = append(errs, field.Invalid(field.NewPath("spec", "coordinator"), *newJs.Spec.Coordinator, err.Error()))
+							}
+						}
 					}
 				}
 
@@ -368,6 +419,14 @@ func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, oldJs, newJs *jobset
 				mungedSpec.ReplicatedJobs[index].Template.Spec.Completions = oldRJob.Template.Spec.Completions
 			}
 		}
+
+		// spec.scheduling is immutable, but the pod count it represents isn't:
+		// ElasticJobSet scaling can shrink parallelism/completions below an
+		// already-configured Gang minCount. Re-check that invariant on every
+		// update; the minCount itself can't be lowered to compensate since
+		// spec.scheduling is immutable, so the JobSet must be scaled back up
+		// (or not scaled down further) instead.
+		errs = append(errs, validateSchedulingGangMinCounts(newJs)...)
 	}
 
 	// Allow pod template to be mutated for suspended JobSets, or JobSets getting suspended.
@@ -390,12 +449,79 @@ func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, oldJs, newJs *jobset
 
 			// Pod Scheduling Gates can be updated for batch/v1 Job: https://github.com/kubernetes/kubernetes/blob/ceb58a4dbc671b9d0a2de6d73a1616bc0c299863/pkg/apis/batch/validation/validation.go#L662
 			mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Spec.SchedulingGates = oldRJob.Template.Spec.Template.Spec.SchedulingGates
+
+			// Allow container/initContainer resources (including claim references) to be mutated while suspended,
+			// so that integrators (e.g., Kueue/DWS) can right-size Pods before the JobSet is resumed.
+			// Gated behind MutablePodResourcesForSuspendedJobSets since it relies on the Kubernetes
+			// `MutablePodResourcesForSuspendedJobs` feature gate, which is alpha (disabled by
+			// default) as of Kubernetes 1.35.
+			if features.Enabled(features.MutablePodResourcesForSuspendedJobSets) {
+				mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Spec.Containers = mungeContainerResources(
+					newRJob.Template.Spec.Template.Spec.Containers,
+					oldRJob.Template.Spec.Template.Spec.Containers,
+				)
+				mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Spec.InitContainers = mungeContainerResources(
+					newRJob.Template.Spec.Template.Spec.InitContainers,
+					oldRJob.Template.Spec.Template.Spec.InitContainers,
+				)
+			}
 		}
 	}
 
-	// Note that SucccessPolicy and failurePolicy are made immutable via CEL.
+	// Validate JobSetActiveDeadlineSeconds feature gate: activeDeadlineSeconds can be
+	// set or changed only when the feature gate is enabled. An unchanged value is left
+	// alone so a JobSet created while the gate was on can still be updated otherwise,
+	// and clearing the field is always allowed.
+	if !features.Enabled(features.JobSetActiveDeadlineSeconds) &&
+		!ptr.Equal(newJs.Spec.ActiveDeadlineSeconds, oldJs.Spec.ActiveDeadlineSeconds) &&
+		newJs.Spec.ActiveDeadlineSeconds != nil {
+		errs = append(errs, field.Invalid(field.NewPath("spec", "activeDeadlineSeconds"), *newJs.Spec.ActiveDeadlineSeconds, "cannot be set when JobSetActiveDeadlineSeconds feature gate is disabled"))
+	}
+
+	// Note that SuccessPolicy and FailurePolicy are made immutable via CEL.
 	errs = append(errs, apivalidation.ValidateImmutableField(mungedSpec.ReplicatedJobs, oldJs.Spec.ReplicatedJobs, field.NewPath("spec").Child("replicatedJobs"))...)
 	errs = append(errs, apivalidation.ValidateImmutableField(newJs.Spec.ManagedBy, oldJs.Spec.ManagedBy, field.NewPath("spec").Child("managedBy"))...)
+
+	// Scheduling objects are deleted while a JobSet is suspended and recreated
+	// when it resumes. Allow changing the scheduling configuration only while
+	// the JobSet remains suspended and its Suspended condition has been set by
+	// the controller. In particular, do not allow a scheduling change in the
+	// same update that resumes the JobSet: that would make the controller
+	// recreate scheduling objects for a running JobSet.
+	isSuspended := ptr.Deref(oldJs.Spec.Suspend, false) &&
+		ptr.Deref(newJs.Spec.Suspend, false) &&
+		meta.IsStatusConditionTrue(oldJs.Status.Conditions, string(jobset.JobSetSuspended))
+	if !reflect.DeepEqual(newJs.Spec.Scheduling, oldJs.Spec.Scheduling) {
+		if !isSuspended {
+			errs = append(errs, field.Invalid(field.NewPath("spec").Child("scheduling"), "", "field is immutable"))
+		} else if oldJs.Spec.Scheduling != nil && newJs.Spec.Scheduling == nil {
+			// Removing scheduling wholesale would orphan the existing Jobs: the
+			// controller deletes the scheduling objects, but its stale-Job
+			// recreation path is gated on spec.scheduling being non-nil, so the
+			// resumed Jobs keep referencing a deleted PodGroup and stay Pending.
+			// Reconfiguring is allowed; clearing is not.
+			errs = append(errs, field.Forbidden(field.NewPath("spec").Child("scheduling"), "cannot be removed once set"))
+		} else {
+			// A suspended JobSet is allowed to replace spec.scheduling wholesale,
+			// so every invariant validateScheduling enforces at create time has to
+			// be re-checked here. Without this, suspend -> patch scheduling ->
+			// resume is a way around all of them, and the controller would compile
+			// a configuration the webhook would never have admitted.
+			errs = append(errs, toFieldErrorList(validateScheduling(ctx, newJs, replicatedJobNames(newJs)))...)
+		}
+	}
+
+	// Reject exclusive-topology annotations newly combined with spec.scheduling,
+	// but keep existing ones so the JobSet can still be suspended or fixed.
+	oldExclusivePaths := sets.New[string]()
+	for _, fe := range validateExclusivePlacementWithScheduling(oldJs) {
+		oldExclusivePaths.Insert(fe.Field)
+	}
+	for _, fe := range validateExclusivePlacementWithScheduling(newJs) {
+		if !oldExclusivePaths.Has(fe.Field) {
+			errs = append(errs, fe)
+		}
+	}
 
 	if len(errs) == 0 {
 		return nil, nil
@@ -482,6 +608,15 @@ func validateFailurePolicy(js *jobset.JobSet, rJobNames sets.Set[string]) []erro
 				allErrs = append(allErrs, fmt.Errorf("invalid job failure reason '%s' in failure policy is not a recognized job failure reason", failureReason))
 			}
 		}
+
+		// Validate the rules on job failure message patterns are valid regular expressions.
+		// The controller would otherwise skip an invalid pattern on every evaluation,
+		// so the rule could never match.
+		for _, pattern := range rule.OnJobFailureMessagePatterns {
+			if _, err := regexp.Compile(pattern); err != nil {
+				allErrs = append(allErrs, fmt.Errorf("invalid job failure message pattern '%s' in failure policy: %v", pattern, err))
+			}
+		}
 	}
 
 	// Checking that rule names are unique
@@ -557,8 +692,8 @@ func (j *jobSetWebhook) validateVolumeClaimPolicies(ctx context.Context, js *job
 				))
 			}
 
-			// Validate DNS-1123 subdomain name
-			for _, err := range validation.IsDNS1123Subdomain(template.Name) {
+			// The controller also uses the template name as the Pod volume name.
+			for _, err := range validation.IsDNS1123Label(template.Name) {
 				allErrs = append(allErrs, field.Invalid(templateFieldPath.Child("name"), template.Name, err))
 			}
 
@@ -592,7 +727,8 @@ func (j *jobSetWebhook) validateVolumeClaimPolicies(ctx context.Context, js *job
 					))
 				}
 				// Retention policy must be retain for the existing PVC.
-				if policy.RetentionPolicy != nil && *policy.RetentionPolicy.WhenDeleted != jobset.RetentionPolicyRetain {
+				if policy.RetentionPolicy != nil &&
+					ptr.Deref(policy.RetentionPolicy.WhenDeleted, jobset.RetentionPolicyDelete) != jobset.RetentionPolicyRetain {
 					allErrs = append(allErrs, field.Invalid(
 						fieldPath.Child("retentionPolicy").Child("whenDeleted"),
 						policy.RetentionPolicy.WhenDeleted,
@@ -669,6 +805,31 @@ func hasVolumeMount(volumeMounts []corev1.VolumeMount, volumeMountName string) b
 	return false
 }
 
+// mungeContainerResources returns a copy of newContainers where each container's
+// Resources are replaced with those of the container with the same name in oldContainers,
+// if one exists. This permits resource mutations, including resources.claims references,
+// while suspended without bypassing immutability checks for image, command, or the
+// Pod's spec.resourceClaims.
+func mungeContainerResources(newContainers, oldContainers []corev1.Container) []corev1.Container {
+	if len(newContainers) == 0 {
+		return newContainers
+	}
+
+	oldResourcesByName := make(map[string]corev1.ResourceRequirements, len(oldContainers))
+	for _, container := range oldContainers {
+		oldResourcesByName[container.Name] = container.Resources
+	}
+
+	munged := make([]corev1.Container, len(newContainers))
+	copy(munged, newContainers)
+	for i := range munged {
+		if oldResources, exists := oldResourcesByName[munged[i].Name]; exists {
+			munged[i].Resources = *oldResources.DeepCopy()
+		}
+	}
+	return munged
+}
+
 // replicatedJobByName fetches the replicatedJob spec from the JobSet by name.
 // Returns nil if no replicatedJob with the given name exists.
 func replicatedJobByName(js *jobset.JobSet, replicatedJob string) *jobset.ReplicatedJob {
@@ -707,6 +868,296 @@ func toFieldErrorList(errs []error) field.ErrorList {
 		}
 	}
 	return fieldErrs
+}
+
+// validateScheduling validates the scheduling configuration of a JobSet.
+// It uses the workloadbuilder library for declarative validation and complex
+// cross-field policy checks, and adds JobSet-specific validations on top.
+func validateScheduling(ctx context.Context, js *jobset.JobSet, rJobNames sets.Set[string]) []error {
+	var allErrs []error
+
+	// If feature gate is disabled, reject any scheduling config.
+	if !features.Enabled(features.JobSetWorkloadAwareSchedulingAPI) {
+		if js.Spec.Scheduling != nil {
+			allErrs = append(allErrs, field.Forbidden(field.NewPath("spec", "scheduling"), "cannot be set when JobSetWorkloadAwareSchedulingAPI feature gate is disabled"))
+		}
+		return allErrs
+	}
+
+	if js.Spec.Scheduling == nil {
+		return nil
+	}
+	if len(js.Spec.ReplicatedJobs) == 0 {
+		allErrs = append(allErrs, field.Invalid(field.NewPath("spec", "replicatedJobs"), js.Spec.ReplicatedJobs, "must contain at least one replicatedJob when scheduling is configured"))
+		return allErrs
+	}
+
+	// The JobSet controller manages scheduling itself, compiling spec.scheduling
+	// into a Workload and PodGroups and mapping each pod's schedulingGroup to
+	// them. The KEP keeps scheduling configuration centralized in spec.scheduling
+	// and off the embedded Job API, so reject both the Job template's own
+	// spec.scheduling (which would make the Job controller create a competing
+	// Workload/PodGroup per child Job) and a directly-set pod schedulingGroup.
+	for i := range js.Spec.ReplicatedJobs {
+		jobSpecPath := field.NewPath("spec", "replicatedJobs").Index(i).Child("template", "spec")
+		if js.Spec.ReplicatedJobs[i].Template.Spec.Scheduling != nil {
+			allErrs = append(allErrs, field.Forbidden(
+				jobSpecPath.Child("scheduling"),
+				"cannot be set when spec.scheduling is configured; use spec.scheduling instead",
+			))
+		}
+		if js.Spec.ReplicatedJobs[i].Template.Spec.Template.Spec.SchedulingGroup != nil {
+			allErrs = append(allErrs, field.Forbidden(
+				jobSpecPath.Child("template", "spec", "schedulingGroup"),
+				"cannot be set directly when spec.scheduling is configured; the JobSet controller manages this field",
+			))
+		}
+	}
+
+	scheduling := js.Spec.Scheduling
+	schedulingPath := field.NewPath("spec", "scheduling")
+
+	usesTopLevelAPI := scheduling.SchedulingPolicy != nil || scheduling.SchedulingConstraints != nil || scheduling.DisruptionMode != nil
+
+	// When only the per-ReplicatedJob API is used (no top-level scheduling
+	// fields set), every ReplicatedJob must be targeted by a replicatedJobs
+	// entry: there is no top-level policy for an untargeted ReplicatedJob to fall
+	// back to.
+	if !usesTopLevelAPI && len(scheduling.ReplicatedJobs) > 0 {
+		targetedNames := sets.New[string]()
+		for _, rjPolicy := range scheduling.ReplicatedJobs {
+			targetedNames.Insert(rjPolicy.TargetReplicatedJobs...)
+		}
+		for i := range js.Spec.ReplicatedJobs {
+			name := js.Spec.ReplicatedJobs[i].Name
+			if !targetedNames.Has(name) {
+				allErrs = append(allErrs, field.Invalid(
+					field.NewPath("spec", "replicatedJobs").Index(i).Child("name"),
+					name,
+					"must be targeted by a replicatedJobs entry when spec.scheduling does not set a top-level schedulingPolicy, schedulingConstraints, or disruptionMode",
+				))
+			}
+		}
+	}
+
+	// Run workloadbuilder validation for declarative checks and cross-field policy rules.
+	builderErrs := controllers.ValidateSchedulingWithBuilder(ctx, js, schedulingPath)
+	for _, fe := range builderErrs {
+		allErrs = append(allErrs, fe)
+	}
+
+	// JobSet-specific validations that the workloadbuilder doesn't cover.
+
+	// A single top-level gang PodGroup's minCount is the sum of every
+	// ReplicatedJob's represented pod count. The per-ReplicatedJob product is
+	// bounded to int32 above, but the sum across ReplicatedJobs can still
+	// overflow, so reject a total that exceeds int32 rather than deriving a
+	// saturated, unsatisfiable minCount.
+	if controllers.UseTopLevelGang(js.Spec.Scheduling) {
+		var total int64
+		for i := range js.Spec.ReplicatedJobs {
+			total += int64(jobsetutil.JobParallelism(&js.Spec.ReplicatedJobs[i])) * int64(js.Spec.ReplicatedJobs[i].Replicas)
+		}
+		if total > math.MaxInt32 {
+			allErrs = append(allErrs, field.Invalid(
+				field.NewPath("spec", "replicatedJobs"),
+				total,
+				fmt.Sprintf("the total represented pod count across all replicatedJobs must not exceed %d when top-level gang scheduling is used", math.MaxInt32),
+			))
+		}
+	}
+
+	// All ReplicatedJobs must have the same priorityClassName when using a single top-level PodGroup.
+	if controllers.UseTopLevelGang(js.Spec.Scheduling) && len(js.Spec.ReplicatedJobs) > 1 {
+		priorityPath := field.NewPath("spec", "replicatedJobs")
+		expected := js.Spec.ReplicatedJobs[0].Template.Spec.Template.Spec.PriorityClassName
+		for i := 1; i < len(js.Spec.ReplicatedJobs); i++ {
+			actual := js.Spec.ReplicatedJobs[i].Template.Spec.Template.Spec.PriorityClassName
+			if actual != expected {
+				allErrs = append(allErrs, field.Invalid(
+					priorityPath.Index(i).Child("template", "spec", "template", "spec", "priorityClassName"),
+					actual,
+					fmt.Sprintf("must match %q when top-level gang scheduling is used", expected),
+				))
+			}
+		}
+	}
+
+	// Validate replicatedJobs target valid, unique ReplicatedJob names.
+	// Duplicate targetReplicatedJobs entries within one entry's list are rejected by
+	// the API server via +listType=set, but overlap across different entries is not,
+	// so it must be checked here.
+	targeted := sets.New[string]()
+	for i, rjPolicy := range scheduling.ReplicatedJobs {
+		fieldPath := field.NewPath("spec", "scheduling", "replicatedJobs").Index(i)
+		targetPath := fieldPath.Child("targetReplicatedJobs")
+
+		// validTargetIdxs holds each valid target's index in
+		// rjPolicy.TargetReplicatedJobs so errors below point at the element the
+		// user actually wrote, even when earlier elements were skipped.
+		var validTargets []string
+		var validTargetIdxs []int
+		for j, name := range rjPolicy.TargetReplicatedJobs {
+			if !rJobNames.Has(name) {
+				allErrs = append(allErrs, field.Invalid(targetPath.Index(j), name, "does not reference a valid replicatedJob name"))
+				continue
+			}
+			if targeted.Has(name) {
+				allErrs = append(allErrs, field.Invalid(targetPath.Index(j), name, "is targeted by more than one replicatedJobs entry"))
+				continue
+			}
+			targeted.Insert(name)
+			validTargets = append(validTargets, name)
+			validTargetIdxs = append(validTargetIdxs, j)
+		}
+		if len(validTargets) == 0 {
+			continue
+		}
+
+		// job switches this entry to the Gang-of-Gangs per-Job
+		// model, where each replica of the targeted ReplicatedJob gets its own
+		// independent PodGroup. It is therefore restricted to exactly one
+		// target and is mutually exclusive with the leaf-level fields that
+		// configure a single PodGroup shared across the targeted ReplicatedJobs.
+		if rjPolicy.Job != nil {
+			if len(rjPolicy.TargetReplicatedJobs) != 1 {
+				allErrs = append(allErrs, field.Invalid(
+					targetPath, rjPolicy.TargetReplicatedJobs,
+					"must target exactly one replicatedJob when job is set",
+				))
+			}
+			if rjPolicy.SchedulingPolicy != nil || rjPolicy.SchedulingConstraints != nil || rjPolicy.DisruptionMode != nil {
+				allErrs = append(allErrs, field.Invalid(
+					fieldPath.Child("job"), true,
+					"cannot be set together with schedulingPolicy, schedulingConstraints, or disruptionMode on the same replicatedJobs entry; job replaces the single shared PodGroup those fields configure with one PodGroup per Job",
+				))
+			}
+			// Per-Job PodGroups are independent of one another, so the
+			// shared-PodGroup priorityClassName check below does not apply.
+			continue
+		}
+
+		// ReplicatedJobs sharing a single PodGroup must share one priorityClassName.
+		if len(validTargets) > 1 {
+			expected := replicatedJobPriorityClassName(js, validTargets[0])
+			for j, name := range validTargets[1:] {
+				if actual := replicatedJobPriorityClassName(js, name); actual != expected {
+					allErrs = append(allErrs, field.Invalid(
+						targetPath.Index(validTargetIdxs[j+1]),
+						name,
+						fmt.Sprintf("priorityClassName %q must match %q of the other ReplicatedJobs sharing this PodGroup", actual, expected),
+					))
+				}
+			}
+		}
+	}
+
+	for _, fe := range validateSchedulingGangMinCounts(js) {
+		allErrs = append(allErrs, fe)
+	}
+
+	return allErrs
+}
+
+// validateSchedulingGangMinCounts checks that an individual Job policy's
+// configured Gang minCount does not exceed that Job's parallelism. Composite
+// JobSet and ReplicatedJob policies use minGroupCount rather than a pod count;
+// the flattened alpha implementation derives their PodGroup minCount from the
+// represented pods.
+func validateSchedulingGangMinCounts(js *jobset.JobSet) field.ErrorList {
+	scheduling := js.Spec.Scheduling
+	if scheduling == nil {
+		return nil
+	}
+
+	var allErrs field.ErrorList
+	for i := range scheduling.ReplicatedJobs {
+		rjPolicy := &scheduling.ReplicatedJobs[i]
+
+		// job sizes each Job's own PodGroup to that Job's
+		// per-Job pod count (parallelism), not the ReplicatedJob's total
+		// pod count across every replica.
+		if rjPolicy.Job != nil {
+			jsp := rjPolicy.Job
+			if jsp.SchedulingPolicy == nil || jsp.SchedulingPolicy.Gang == nil || len(rjPolicy.TargetReplicatedJobs) != 1 {
+				continue
+			}
+			rjob := rjobByName(js, rjPolicy.TargetReplicatedJobs[0])
+			if rjob == nil {
+				continue
+			}
+			maxCount := jobsetutil.JobParallelism(rjob)
+			minCount := ptr.Deref(jsp.SchedulingPolicy.Gang.MinCount, 0)
+			if minCount > maxCount {
+				allErrs = append(allErrs, field.Invalid(
+					field.NewPath("spec", "scheduling", "replicatedJobs").Index(i).Child("job", "schedulingPolicy", "gang", "minCount"),
+					minCount,
+					fmt.Sprintf("cannot exceed the per-Job pod count (parallelism) of replicatedJob %q (%d)", rjPolicy.TargetReplicatedJobs[0], maxCount),
+				))
+			}
+		}
+	}
+
+	return allErrs
+}
+
+// validateExclusivePlacementWithScheduling rejects the exclusive-topology
+// annotation on the JobSet, a ReplicatedJob's Job template or its pod template
+// when spec.scheduling is set.
+//
+// The node-selector strategy is rejected as well. Its followers are not gated
+// on the leader, so it avoids the gang deadlock, but it is untested with
+// spec.scheduling.
+// TODO: allow the node-selector strategy with spec.scheduling once it is tested.
+func validateExclusivePlacementWithScheduling(js *jobset.JobSet) field.ErrorList {
+	if !features.Enabled(features.JobSetWorkloadAwareSchedulingAPI) || js.Spec.Scheduling == nil {
+		return nil
+	}
+	var allErrs field.ErrorList
+	if _, ok := js.Annotations[jobset.ExclusiveKey]; ok {
+		allErrs = append(allErrs, field.Forbidden(field.NewPath("metadata", "annotations").Key(jobset.ExclusiveKey), exclusivePlacementWithSchedulingErrMsg))
+	}
+	for i := range js.Spec.ReplicatedJobs {
+		rjob := &js.Spec.ReplicatedJobs[i]
+		templatePath := field.NewPath("spec", "replicatedJobs").Index(i).Child("template")
+		if _, ok := rjob.Template.Annotations[jobset.ExclusiveKey]; ok {
+			allErrs = append(allErrs, field.Forbidden(templatePath.Child("metadata", "annotations").Key(jobset.ExclusiveKey), exclusivePlacementWithSchedulingErrMsg))
+		}
+		if _, ok := rjob.Template.Spec.Template.Annotations[jobset.ExclusiveKey]; ok {
+			allErrs = append(allErrs, field.Forbidden(templatePath.Child("spec", "template", "metadata", "annotations").Key(jobset.ExclusiveKey), exclusivePlacementWithSchedulingErrMsg))
+		}
+	}
+	return allErrs
+}
+
+// replicatedJobNames returns the set of ReplicatedJob names declared on the JobSet.
+func replicatedJobNames(js *jobset.JobSet) sets.Set[string] {
+	names := sets.New[string]()
+	for i := range js.Spec.ReplicatedJobs {
+		names.Insert(js.Spec.ReplicatedJobs[i].Name)
+	}
+	return names
+}
+
+// rjobByName returns the ReplicatedJob with the given name. Callers must only
+// pass names already validated to exist in js.Spec.ReplicatedJobs.
+func rjobByName(js *jobset.JobSet, name string) *jobset.ReplicatedJob {
+	for i := range js.Spec.ReplicatedJobs {
+		if js.Spec.ReplicatedJobs[i].Name == name {
+			return &js.Spec.ReplicatedJobs[i]
+		}
+	}
+	return nil
+}
+
+// replicatedJobPriorityClassName returns the priorityClassName of the named
+// ReplicatedJob's pod template.
+func replicatedJobPriorityClassName(js *jobset.JobSet, name string) string {
+	rjob := rjobByName(js, name)
+	if rjob == nil {
+		return ""
+	}
+	return rjob.Template.Spec.Template.Spec.PriorityClassName
 }
 
 // invalidError converts a list of validation errors into an

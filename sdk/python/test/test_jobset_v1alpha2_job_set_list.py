@@ -80,6 +80,7 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                             self_link = '', 
                             uid = '', ), 
                         spec = jobset.models.jobset_v1alpha2_job_set_spec.JobsetV1alpha2JobSetSpec(
+                            active_deadline_seconds = 56, 
                             coordinator = jobset.models.jobset_v1alpha2_coordinator.JobsetV1alpha2Coordinator(
                                 job_index = 56, 
                                 pod_index = 56, 
@@ -118,6 +119,19 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                                     replicas = 56, 
                                     template = jobset.models.io/k8s/api/batch/v1/job_template_spec.io.k8s.api.batch.v1.JobTemplateSpec(), )
                                 ], 
+                            scheduling = jobset.models.jobset_v1alpha2_job_set_scheduling.JobsetV1alpha2JobSetScheduling(
+                                disruption_mode = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_composite_pod_group_disruption_mode.io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupDisruptionMode(
+                                    all = jobset.models.all.all(), 
+                                    single = jobset.models.single.single(), ), 
+                                scheduling_constraints = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_composite_pod_group_scheduling_constraints.io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupSchedulingConstraints(
+                                    topology = [
+                                        jobset.models.io/k8s/api/scheduling/v1alpha3/topology_constraint.io.k8s.api.scheduling.v1alpha3.TopologyConstraint(
+                                            key = '', )
+                                        ], ), 
+                                scheduling_policy = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_composite_pod_group_scheduling_policy.io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupSchedulingPolicy(
+                                    basic = jobset.models.basic.basic(), 
+                                    gang = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_composite_pod_group_gang_scheduling_policy.io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy(
+                                        min_group_count = 1, ), ), ), 
                             startup_policy = jobset.models.jobset_v1alpha2_startup_policy.JobsetV1alpha2StartupPolicy(
                                 startup_policy_order = '', ), 
                             success_policy = jobset.models.jobset_v1alpha2_success_policy.JobsetV1alpha2SuccessPolicy(
@@ -155,6 +169,13 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                                                         type = '', )
                                                     ], 
                                                 current_volume_attributes_class_name = '', 
+                                                health_status = jobset.models.io/k8s/api/core/v1/volume_health_status.io.k8s.api.core.v1.VolumeHealthStatus(
+                                                    health_conditions = [
+                                                        jobset.models.io/k8s/api/core/v1/volume_health_condition.io.k8s.api.core.v1.VolumeHealthCondition(
+                                                            message = '', 
+                                                            reason = '', 
+                                                            status = '', )
+                                                        ], ), 
                                                 modify_volume_status = jobset.models.io/k8s/api/core/v1/modify_volume_status.io.k8s.api.core.v1.ModifyVolumeStatus(
                                                     status = '', 
                                                     target_volume_attributes_class_name = '', ), 
@@ -163,6 +184,7 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                                 ], ), 
                         status = jobset.models.jobset_v1alpha2_job_set_status.JobsetV1alpha2JobSetStatus(
                             current_in_place_restart_attempt = 56, 
+                            execution_attempts = 56, 
                             previous_in_place_restart_attempt = 56, 
                             replicated_jobs_status = [
                                 jobset.models.jobset_v1alpha2_replicated_job_status.JobsetV1alpha2ReplicatedJobStatus(
@@ -181,6 +203,7 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                                 ], 
                             restarts = 56, 
                             restarts_count_towards_max = 56, 
+                            start_time = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                             terminal_state = '', ), )
                     ],
                 kind = '',
@@ -238,6 +261,7 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                             self_link = '', 
                             uid = '', ), 
                         spec = jobset.models.jobset_v1alpha2_job_set_spec.JobsetV1alpha2JobSetSpec(
+                            active_deadline_seconds = 56, 
                             coordinator = jobset.models.jobset_v1alpha2_coordinator.JobsetV1alpha2Coordinator(
                                 job_index = 56, 
                                 pod_index = 56, 
@@ -276,6 +300,19 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                                     replicas = 56, 
                                     template = jobset.models.io/k8s/api/batch/v1/job_template_spec.io.k8s.api.batch.v1.JobTemplateSpec(), )
                                 ], 
+                            scheduling = jobset.models.jobset_v1alpha2_job_set_scheduling.JobsetV1alpha2JobSetScheduling(
+                                disruption_mode = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_composite_pod_group_disruption_mode.io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupDisruptionMode(
+                                    all = jobset.models.all.all(), 
+                                    single = jobset.models.single.single(), ), 
+                                scheduling_constraints = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_composite_pod_group_scheduling_constraints.io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupSchedulingConstraints(
+                                    topology = [
+                                        jobset.models.io/k8s/api/scheduling/v1alpha3/topology_constraint.io.k8s.api.scheduling.v1alpha3.TopologyConstraint(
+                                            key = '', )
+                                        ], ), 
+                                scheduling_policy = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_composite_pod_group_scheduling_policy.io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupSchedulingPolicy(
+                                    basic = jobset.models.basic.basic(), 
+                                    gang = jobset.models.io/k8s/api/scheduling/v1alpha3/workload_composite_pod_group_gang_scheduling_policy.io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy(
+                                        min_group_count = 1, ), ), ), 
                             startup_policy = jobset.models.jobset_v1alpha2_startup_policy.JobsetV1alpha2StartupPolicy(
                                 startup_policy_order = '', ), 
                             success_policy = jobset.models.jobset_v1alpha2_success_policy.JobsetV1alpha2SuccessPolicy(
@@ -313,6 +350,13 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                                                         type = '', )
                                                     ], 
                                                 current_volume_attributes_class_name = '', 
+                                                health_status = jobset.models.io/k8s/api/core/v1/volume_health_status.io.k8s.api.core.v1.VolumeHealthStatus(
+                                                    health_conditions = [
+                                                        jobset.models.io/k8s/api/core/v1/volume_health_condition.io.k8s.api.core.v1.VolumeHealthCondition(
+                                                            message = '', 
+                                                            reason = '', 
+                                                            status = '', )
+                                                        ], ), 
                                                 modify_volume_status = jobset.models.io/k8s/api/core/v1/modify_volume_status.io.k8s.api.core.v1.ModifyVolumeStatus(
                                                     status = '', 
                                                     target_volume_attributes_class_name = '', ), 
@@ -321,6 +365,7 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                                 ], ), 
                         status = jobset.models.jobset_v1alpha2_job_set_status.JobsetV1alpha2JobSetStatus(
                             current_in_place_restart_attempt = 56, 
+                            execution_attempts = 56, 
                             previous_in_place_restart_attempt = 56, 
                             replicated_jobs_status = [
                                 jobset.models.jobset_v1alpha2_replicated_job_status.JobsetV1alpha2ReplicatedJobStatus(
@@ -339,6 +384,7 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                                 ], 
                             restarts = 56, 
                             restarts_count_towards_max = 56, 
+                            start_time = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                             terminal_state = '', ), )
                     ],
         )

@@ -38,6 +38,9 @@ const (
 	// That is, it should match `jobSet.spec.replicatedJobs[replicatedJobName].jobRestarts[jobIndex]`
 	JobRestartAttemptKey = "jobset.sigs.k8s.io/job-restart-attempt"
 
+	// ExecutionAttemptsKey is a job and pod template annotation which defines the current execution attempt of the jobset.
+	ExecutionAttemptsKey = "jobset.sigs.k8s.io/execution-attempt"
+
 	// PriorityKey is a label key to record the pod priority. This is needed to enforce exclusive placement
 	// only among jobs within the same priority.
 	PriorityKey = "jobset.sigs.k8s.io/priority"
@@ -57,7 +60,11 @@ const (
 	FailedJobsReason  = "FailedJobs"
 	FailedJobsMessage = "jobset failed due to one or more job failures"
 
-	// Event reason and message for when a Jobset completes successfully.
+	// Condition reason for when a JobSet fails due to exceeding its
+	// spec.activeDeadlineSeconds while continuously active.
+	DeadlineExceededReason = "DeadlineExceeded"
+
+	// Event reason and message for when a JobSet completes successfully.
 	AllJobsCompletedReason  = "AllJobsCompleted"
 	AllJobsCompletedMessage = "jobset completed successfully"
 
@@ -69,8 +76,12 @@ const (
 	// The event uses the error(s) as the message.
 	HeadlessServiceCreationFailedReason = "HeadlessServiceCreationFailed"
 
+	// Event reason used when reconciling the Workload-Aware Scheduling objects
+	// (Workload/PodGroups) fails. The event uses the error as the message.
+	SchedulingObjectsReconcileFailedReason = "SchedulingObjectsReconcileFailed"
+
 	// Event reason and message for when the pod controller detects a violation
-	// of the JobSet exclusive placment policy (i.e., follower pods not colocated in
+	// of the JobSet exclusive placement policy (i.e., follower pods not colocated in
 	// the same topology domain as the leader pod for that Job).
 	ExclusivePlacementViolationReason  = "ExclusivePlacementViolation"
 	ExclusivePlacementViolationMessage = "Pod violated JobSet exclusive placement policy"
@@ -120,6 +131,12 @@ const (
 	// Event reason used when a PVC creation fails.
 	// The event uses the error(s) as the message.
 	PVCCreationFailedReason = "PVCCreationFailed"
+
+	// Event reason used when propagating mutated container/initContainer resources from a
+	// suspended ReplicatedJob's pod template to a child Job fails on resume, e.g. because
+	// the Kubernetes MutablePodResourcesForSuspendedJobs feature gate is not enabled.
+	// The event uses the error(s) as the message.
+	FailedResourcePropagationReason = "FailedResourcePropagation"
 
 	// Event reason and message related to applying the RestartJob failure policy action.
 	RestartJobActionReason  = "RestartJobFailurePolicyAction"
