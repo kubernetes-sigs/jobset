@@ -19,10 +19,10 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Any, ClassVar, Dict, List, Optional
-from jobset.models.io_k8s_api_scheduling_v1alpha3_workload_pod_group_disruption_mode import IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode
-from jobset.models.io_k8s_api_scheduling_v1alpha3_workload_pod_group_resource_claim import IoK8sApiSchedulingV1alpha3WorkloadPodGroupResourceClaim
-from jobset.models.io_k8s_api_scheduling_v1alpha3_workload_pod_group_scheduling_constraints import IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingConstraints
-from jobset.models.io_k8s_api_scheduling_v1alpha3_workload_pod_group_scheduling_policy import IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingPolicy
+from jobset.models.io_k8s_api_scheduling_v1_workload_pod_group_disruption_mode import IoK8sApiSchedulingV1WorkloadPodGroupDisruptionMode
+from jobset.models.io_k8s_api_scheduling_v1_workload_pod_group_resource_claim import IoK8sApiSchedulingV1WorkloadPodGroupResourceClaim
+from jobset.models.io_k8s_api_scheduling_v1_workload_pod_group_scheduling_constraints import IoK8sApiSchedulingV1WorkloadPodGroupSchedulingConstraints
+from jobset.models.io_k8s_api_scheduling_v1_workload_pod_group_scheduling_policy import IoK8sApiSchedulingV1WorkloadPodGroupSchedulingPolicy
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -30,10 +30,10 @@ class JobsetV1alpha2JobScheduling(BaseModel):
     """
     JobScheduling defines scheduling configuration applied at the individual Job (ReplicatedJob replica) level, enabling each replica to be scheduled as its own independent gang. This is part of the Gang-of-Gangs model: the JobSet controller compiles one PodGroupTemplate/PodGroup per Job (replica) of the targeted ReplicatedJob, sized to that Job's own parallelism, rather than one PodGroup shared across all of the ReplicatedJob's replicas.
     """ # noqa: E501
-    disruption_mode: Optional[IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode] = Field(default=None, alias="disruptionMode")
-    resource_claims: Optional[List[IoK8sApiSchedulingV1alpha3WorkloadPodGroupResourceClaim]] = Field(default=None, description="resourceClaims defines claims shared by all pods in each Job's PodGroup.", alias="resourceClaims")
-    scheduling_constraints: Optional[IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingConstraints] = Field(default=None, alias="schedulingConstraints")
-    scheduling_policy: Optional[IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingPolicy] = Field(default=None, alias="schedulingPolicy")
+    disruption_mode: Optional[IoK8sApiSchedulingV1WorkloadPodGroupDisruptionMode] = Field(default=None, alias="disruptionMode")
+    resource_claims: Optional[List[IoK8sApiSchedulingV1WorkloadPodGroupResourceClaim]] = Field(default=None, description="resourceClaims defines claims shared by all pods in each Job's PodGroup.", alias="resourceClaims")
+    scheduling_constraints: Optional[IoK8sApiSchedulingV1WorkloadPodGroupSchedulingConstraints] = Field(default=None, alias="schedulingConstraints")
+    scheduling_policy: Optional[IoK8sApiSchedulingV1WorkloadPodGroupSchedulingPolicy] = Field(default=None, alias="schedulingPolicy")
     __properties: ClassVar[List[str]] = ["disruptionMode", "resourceClaims", "schedulingConstraints", "schedulingPolicy"]
 
     model_config = ConfigDict(
@@ -103,10 +103,10 @@ class JobsetV1alpha2JobScheduling(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "disruptionMode": IoK8sApiSchedulingV1alpha3WorkloadPodGroupDisruptionMode.from_dict(obj["disruptionMode"]) if obj.get("disruptionMode") is not None else None,
-            "resourceClaims": [IoK8sApiSchedulingV1alpha3WorkloadPodGroupResourceClaim.from_dict(_item) for _item in obj["resourceClaims"]] if obj.get("resourceClaims") is not None else None,
-            "schedulingConstraints": IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingConstraints.from_dict(obj["schedulingConstraints"]) if obj.get("schedulingConstraints") is not None else None,
-            "schedulingPolicy": IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingPolicy.from_dict(obj["schedulingPolicy"]) if obj.get("schedulingPolicy") is not None else None
+            "disruptionMode": IoK8sApiSchedulingV1WorkloadPodGroupDisruptionMode.from_dict(obj["disruptionMode"]) if obj.get("disruptionMode") is not None else None,
+            "resourceClaims": [IoK8sApiSchedulingV1WorkloadPodGroupResourceClaim.from_dict(_item) for _item in obj["resourceClaims"]] if obj.get("resourceClaims") is not None else None,
+            "schedulingConstraints": IoK8sApiSchedulingV1WorkloadPodGroupSchedulingConstraints.from_dict(obj["schedulingConstraints"]) if obj.get("schedulingConstraints") is not None else None,
+            "schedulingPolicy": IoK8sApiSchedulingV1WorkloadPodGroupSchedulingPolicy.from_dict(obj["schedulingPolicy"]) if obj.get("schedulingPolicy") is not None else None
         })
         return _obj
 

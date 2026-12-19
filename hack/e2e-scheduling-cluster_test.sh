@@ -58,9 +58,9 @@ while IFS='|' read -r name version image test_arch cached expected_version expec
         echo "PASS: $name"
     )
 done <<'CASES'
-default release|||amd64|false|v1.37.0|jobset/kind-node:v1.37.0
-cached release|||amd64|true|v1.37.0|jobset/kind-node:v1.37.0
-release override|v1.37.1||amd64|false|v1.37.1|jobset/kind-node:v1.37.1
-image override||custom/was:release|amd64|false|v1.37.0|custom/was:release
-arm64 release|||arm64|false|v1.37.0|jobset/kind-node:v1.37.0
+default release|||amd64|false|v1.38.0|jobset/kind-node:v1.38.0
+cached release|||amd64|true|v1.38.0|jobset/kind-node:v1.38.0
+release override|v1.38.1||amd64|false|v1.38.1|jobset/kind-node:v1.38.1
+image override||custom/was:release|amd64|false|v1.38.0|custom/was:release
+arm64 release|||arm64|false|v1.38.0|jobset/kind-node:v1.38.0
 CASES

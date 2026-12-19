@@ -22,7 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
-	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
@@ -126,24 +126,24 @@ func TestSchedulingWithSequencedStartup(t *testing.T) {
 			{
 				name: "top-level Basic",
 				scheduling: &jobset.JobSetScheduling{
-					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-						Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+					SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+						Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 					},
 				},
 			},
 			{
 				name: "top-level Gang without minGroupCount",
 				scheduling: &jobset.JobSetScheduling{
-					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-						Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+					SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+						Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 					},
 				},
 			},
 			{
 				name: "top-level Gang with minGroupCount",
 				scheduling: &jobset.JobSetScheduling{
-					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-						Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
+					SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+						Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
 					},
 				},
 			},
@@ -151,8 +151,8 @@ func TestSchedulingWithSequencedStartup(t *testing.T) {
 				name: "explicit per-RJ gangs",
 				scheduling: &jobset.JobSetScheduling{
 					ReplicatedJobs: []jobset.ReplicatedJobScheduling{
-						{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
-						{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+						{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+						{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 					},
 				},
 			},

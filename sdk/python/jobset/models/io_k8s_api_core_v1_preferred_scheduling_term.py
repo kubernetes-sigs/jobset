@@ -28,7 +28,7 @@ class IoK8sApiCoreV1PreferredSchedulingTerm(BaseModel):
     An empty preferred scheduling term matches all objects with implicit weight 0 (i.e. it's a no-op). A null preferred scheduling term matches no objects (i.e. is also a no-op).
     """ # noqa: E501
     preference: IoK8sApiCoreV1NodeSelectorTerm
-    weight: StrictInt = Field(description="Weight associated with matching the corresponding nodeSelectorTerm, in the range 1-100.")
+    weight: StrictInt = Field(description="weight is the weight associated with matching the corresponding nodeSelectorTerm, in the range 1-100.")
     __properties: ClassVar[List[str]] = ["preference", "weight"]
 
     model_config = ConfigDict(
