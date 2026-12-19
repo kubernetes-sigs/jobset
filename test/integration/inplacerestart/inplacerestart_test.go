@@ -31,6 +31,7 @@ import (
 
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
 	"sigs.k8s.io/jobset/pkg/constants"
+	"sigs.k8s.io/jobset/pkg/features"
 	testingutil "sigs.k8s.io/jobset/pkg/util/testing"
 	testutil "sigs.k8s.io/jobset/test/util"
 )
@@ -113,6 +114,52 @@ var _ = ginkgo.Describe("JobSet with InPlaceRestart strategy", func() {
 			wantFailed:               false,
 		}),
 	)
+
+	ginkgo.It("does not count a RestartJobAndIgnoreMaxRestarts Job recreation towards maxRestarts", func() {
+		features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.RestartJob, true)
+		js := inPlaceRestartJobSet(ns.Name, 0)
+		js.Spec.FailurePolicy.Rules = []jobset.FailurePolicyRule{{
+			Action:              jobset.RestartJobAndIgnoreMaxRestarts,
+			OnJobFailureReasons: []string{batchv1.JobReasonPodFailurePolicy},
+		}}
+
+		ginkgo.By("creating the JobSet")
+		gomega.Expect(k8sClient.Create(ctx, js)).To(gomega.Succeed())
+		gomega.Eventually(testutil.NumJobs, timeout, interval).WithArguments(ctx, k8sClient, js).Should(gomega.Equal(testutil.NumExpectedJobs(js)))
+
+		ginkgo.By("failing the Job with a reason matching the RestartJobAndIgnoreMaxRestarts rule")
+		var jobList batchv1.JobList
+		gomega.Expect(k8sClient.List(ctx, &jobList, client.InNamespace(js.Namespace))).To(gomega.Succeed())
+		gomega.Expect(jobList.Items).To(gomega.HaveLen(1))
+		failJobWithReason(&jobList.Items[0], batchv1.JobReasonPodFailurePolicy)
+
+		ginkgo.By("waiting for the single Job restart")
+		gomega.Eventually(func(g gomega.Gomega) {
+			var got jobset.JobSet
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(js), &got)).To(gomega.Succeed())
+			g.Expect(got.Status.ReplicatedJobsStatus).To(gomega.HaveLen(1))
+			g.Expect(got.Status.ReplicatedJobsStatus[0].JobRestarts).To(gomega.Equal([]int32{1}))
+			g.Expect(got.Status.ReplicatedJobsStatus[0].JobRestartsCountTowardsMax).To(gomega.BeEmpty())
+		}, timeout, interval).Should(gomega.Succeed())
+
+		ginkgo.By("creating the recreated Pods at the next in-place restart attempt")
+		createAnnotatedPods(js, 1)
+
+		ginkgo.By("waiting for the JobSet to sync the current in-place restart attempt")
+		gomega.Eventually(func(g gomega.Gomega) {
+			var got jobset.JobSet
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(js), &got)).To(gomega.Succeed())
+			g.Expect(got.Status.CurrentInPlaceRestartAttempt).To(gomega.Equal(ptr.To[int32](1)))
+		}, timeout, interval).Should(gomega.Succeed())
+
+		ginkgo.By("checking the JobSet is not failed with maxRestarts 0")
+		gomega.Consistently(func(g gomega.Gomega) {
+			var got jobset.JobSet
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(js), &got)).To(gomega.Succeed())
+			g.Expect(apimeta.FindStatusCondition(got.Status.Conditions, string(jobset.JobSetFailed))).To(gomega.BeNil())
+			g.Expect(got.Status.TerminalState).To(gomega.BeEmpty())
+		}, 2*time.Second, interval).Should(gomega.Succeed())
+	})
 })
 
 // inPlaceRestartJobSet returns a JobSet with a single Job of two Pods using the InPlaceRestart strategy.
@@ -169,6 +216,11 @@ func createAnnotatedPods(js *jobset.JobSet, inPlaceRestartAttempt int32) {
 
 // failJob marks the Job as failed, emulating the kube-controller-manager job controller.
 func failJob(job *batchv1.Job) {
+	failJobWithReason(job, "")
+}
+
+// failJobWithReason marks the Job as failed with the given JobFailed condition reason.
+func failJobWithReason(job *batchv1.Job, reason string) {
 	gomega.Eventually(func() error {
 		var got batchv1.Job
 		if err := k8sClient.Get(ctx, types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, &got); err != nil {
@@ -179,7 +231,7 @@ func failJob(job *batchv1.Job) {
 			StartTime: ptr.To(metav1.Now()),
 			Conditions: []batchv1.JobCondition{
 				{Type: batchv1.JobFailureTarget, Status: corev1.ConditionTrue},
-				{Type: batchv1.JobFailed, Status: corev1.ConditionTrue},
+				{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: reason},
 			},
 		}
 		return k8sClient.Status().Update(ctx, &got)

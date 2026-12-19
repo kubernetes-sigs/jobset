@@ -158,16 +158,24 @@ func getPodInPlaceRestartAttempts(associatedPods *corev1.PodList) ([]int32, erro
 	return podInPlaceRestartAttempts, nil
 }
 
-// exceededMaxRestarts returns true if any Pod in-place restart attempt that counts towards max restarts exceeds max restarts.
+// exceededMaxRestarts returns true if the restarts that count towards max restarts, including the in-place
+// restarts derived from the highest Pod in-place restart attempt, exceed max restarts.
+//
+// Pods recreated by a JobSet restart or by a single Job restart start at the next in-place restart attempt,
+// so a recreation also advances the attempt. All recreations are subtracted from the attempt and the counted
+// ones (RestartJobSet and RestartJob) are added back from the restart counters, so recreations that do not
+// count towards max restarts (RestartJobSetAndIgnoreMaxRestarts and RestartJobAndIgnoreMaxRestarts) are
+// ignored. Recreations triggered before the previous ones are in sync share one attempt, so the in-place
+// part is clamped at zero, like inPlaceRestartsCountTowardsMax, and cannot offset counted recreations.
 func exceededMaxRestarts(js *jobset.JobSet, podInPlaceRestartAttempts []int32) bool {
 	podInPlaceRestartAttempt := int32(0)
 	if len(podInPlaceRestartAttempts) > 0 {
 		podInPlaceRestartAttempt = slices.Max(podInPlaceRestartAttempts)
 	}
-	uncountedRestarts := js.Status.Restarts - js.Status.RestartsCountTowardsMax
-	podInPlaceRestartsCountTowardsMax := podInPlaceRestartAttempt - uncountedRestarts
+	inPlaceRestarts := max(0, podInPlaceRestartAttempt-js.Status.Restarts-sumJobRestarts(js))
+	restartsCountTowardsMax := js.Status.RestartsCountTowardsMax + sumJobRestartsCountTowardsMax(js) + inPlaceRestarts
 
-	return podInPlaceRestartsCountTowardsMax > js.Spec.FailurePolicy.MaxRestarts
+	return restartsCountTowardsMax > js.Spec.FailurePolicy.MaxRestarts
 }
 
 // getTotalNumberOfPods returns the total number of pods for the JobSet.
