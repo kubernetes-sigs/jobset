@@ -851,9 +851,11 @@ func TestConstructJobScheduling(t *testing.T) {
 			if tc.wantTemplateName == "" {
 				assert.Nil(t, job.Spec.Template.Spec.SchedulingGroup)
 				assert.NotContains(t, job.Annotations, SchedulingGroupTemplateNameKey)
+				assert.NotContains(t, job.Annotations, SchedulingWorkloadNameKey)
 				return
 			}
 			assert.Equal(t, tc.wantTemplateName, job.Annotations[SchedulingGroupTemplateNameKey])
+			assert.Equal(t, workloadName(js), job.Annotations[SchedulingWorkloadNameKey])
 			wantPodGroup := tc.wantTemplateName
 			if !tc.wantTopLevelGroup {
 				wantPodGroup = podGroupName(js.Name, tc.wantTemplateName)
