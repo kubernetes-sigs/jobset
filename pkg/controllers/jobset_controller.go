@@ -1342,6 +1342,7 @@ func constructJob(js *jobset.JobSet, rjob *jobset.ReplicatedJob, jobIdx int) *ba
 			job.Annotations = make(map[string]string)
 		}
 		templateName := schedulingGroupTemplateName(js, rjob.Name, jobIdx)
+		job.Annotations[SchedulingWorkloadNameKey] = workloadName(js)
 		job.Annotations[SchedulingGroupTemplateNameKey] = templateName
 		pgName := schedulingPodGroupName(js, templateName)
 

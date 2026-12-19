@@ -590,6 +590,8 @@ When the feature is enabled and `spec.scheduling` is non-nil:
 5. The controller creates one PodGroup for each resulting template and sets the JobSet as the
    controller owner of the Workload and PodGroups.
 6. Child Jobs receive:
+   - `scheduling.k8s.io/workload-name`, naming the JobSet's Workload (Kubernetes 1.38 requires it
+     whenever `scheduling.k8s.io/group-template-name` is set);
    - `scheduling.k8s.io/group-template-name`, identifying the template; and
    - a pod-template `schedulingGroup.podGroupName` pointing to the PodGroup.
 

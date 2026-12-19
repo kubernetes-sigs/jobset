@@ -46,7 +46,7 @@ This feature is alpha and off by default, gated by two independent switches:
 - **`replicatedJobs`** lets you target one or more `ReplicatedJobs` by name with their own leaf-level policy, producing one `PodGroup` per policy entry. Every `ReplicatedJob` in the JobSet must be targeted by exactly one entry, since there's no top-level policy for an untargeted `ReplicatedJob` to fall back to. Leave the top-level `schedulingPolicy`, `schedulingConstraints`, and `disruptionMode` unset when using this model.
 - **`job`** nested inside a `replicatedJobs` entry goes one level deeper still, giving each Job *replica* of a `ReplicatedJob` its own `PodGroup` ("gang-of-gangs").
 
-Child Jobs are annotated with `scheduling.k8s.io/group-template-name` so you can trace which `PodGroupTemplate` each Job belongs to.
+Child Jobs are annotated with `scheduling.k8s.io/workload-name` and `scheduling.k8s.io/group-template-name` so you can trace which `Workload` and `PodGroupTemplate` each Job belongs to.
 
 ## Use Case: Whole-JobSet Gang Scheduling
 
