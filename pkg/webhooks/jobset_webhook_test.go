@@ -5586,10 +5586,170 @@ func TestValidateUpdate(t *testing.T) {
 			enableElasticJobSet: true,
 		},
 		{
+			name: "invalid scaling of parallelism makes replicas * parallelism exceed MaxInt32",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 30000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](2),
+									Completions:    ptr.To[int32](2),
+								},
+							},
+						},
+					},
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 30000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](100000),
+									Completions:    ptr.To[int32](100000),
+								},
+							},
+						},
+					},
+				},
+			},
+			want: field.ErrorList{
+				field.Invalid(field.NewPath("spec", "replicatedJobs").Index(0).Child("template", "spec", "parallelism"), int32(100000), fmt.Sprintf("the product of replicas and parallelism must not exceed %d for replicatedJob 'test-jobset-replicated-job-0'", math.MaxInt32)),
+			}.ToAggregate(),
+			enableElasticJobSet: true,
+		},
+		{
+			name: "valid partial scale down of a ReplicatedJob that is already over MaxInt32",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 30000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](100000),
+									Completions:    ptr.To[int32](100000),
+								},
+							},
+						},
+					},
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 30000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](90000),
+									Completions:    ptr.To[int32](90000),
+								},
+							},
+						},
+					},
+				},
+			},
+			enableElasticJobSet: true,
+		},
+		{
 			name:                "valid scaling of completions that keeps the coordinator pod",
 			oldJs:               elasticCoordinatorJobSet(4, 1),
 			js:                  elasticCoordinatorJobSet(2, 1),
 			enableElasticJobSet: true,
+		},
+		{
+			name: "invalid scaling makes the top-level gang pod count exceed MaxInt32",
+			// Each ReplicatedJob stays below MaxInt32 (20000 * 60000), but their sum does not.
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "rjob-a",
+							Replicas: 20000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](2),
+									Completions:    ptr.To[int32](2),
+								},
+							},
+						},
+						{
+							Name:     "rjob-b",
+							Replicas: 20000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](2),
+									Completions:    ptr.To[int32](2),
+								},
+							},
+						},
+					},
+					Scheduling: &jobset.JobSetScheduling{
+						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+						},
+					},
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "rjob-a",
+							Replicas: 20000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](60000),
+									Completions:    ptr.To[int32](60000),
+								},
+							},
+						},
+						{
+							Name:     "rjob-b",
+							Replicas: 20000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](60000),
+									Completions:    ptr.To[int32](60000),
+								},
+							},
+						},
+					},
+					Scheduling: &jobset.JobSetScheduling{
+						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+						},
+					},
+				},
+			},
+			want: field.ErrorList{
+				field.Invalid(field.NewPath("spec", "replicatedJobs"), int64(2400000000), fmt.Sprintf("the total represented pod count across all replicatedJobs must not exceed %d when top-level gang scheduling is used", math.MaxInt32)),
+			}.ToAggregate(),
+			enableElasticJobSet: true,
+			enableSchedulingAPI: true,
 		},
 		{
 			name: "invalid scaling of parallelism to < 1",
@@ -6376,6 +6536,98 @@ func TestValidateExclusivePlacementWithScheduling(t *testing.T) {
 				},
 			}
 			assert.Equal(t, tc.want, validateExclusivePlacementWithScheduling(js))
+		})
+	}
+}
+
+// topLevelGangJobSet returns a JobSet with two Indexed ReplicatedJobs of 20000
+// replicas each, gang scheduled as a single top-level PodGroup.
+func topLevelGangJobSet(parallelism int32, minGroupCount *int32) *jobset.JobSet {
+	rJob := func(name string) jobset.ReplicatedJob {
+		return jobset.ReplicatedJob{
+			Name:     name,
+			Replicas: 20000,
+			Template: batchv1.JobTemplateSpec{
+				Spec: batchv1.JobSpec{
+					CompletionMode: ptr.To(batchv1.IndexedCompletion),
+					Parallelism:    ptr.To(parallelism),
+					Completions:    ptr.To(parallelism),
+				},
+			},
+		}
+	}
+	return &jobset.JobSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "js", Namespace: "default"},
+		Spec: jobset.JobSetSpec{
+			ReplicatedJobs: []jobset.ReplicatedJob{rJob("rjob-a"), rJob("rjob-b")},
+			Scheduling: &jobset.JobSetScheduling{
+				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: minGroupCount},
+				},
+			},
+		},
+	}
+}
+
+func TestValidateUpdateTopLevelGangPodCount(t *testing.T) {
+	const podCountMsg = "the total represented pod count across all replicatedJobs must not exceed"
+	suspend := func(js *jobset.JobSet) *jobset.JobSet {
+		js.Spec.Suspend = ptr.To(true)
+		js.Status.Conditions = []metav1.Condition{{Type: string(jobset.JobSetSuspended), Status: metav1.ConditionTrue}}
+		return js
+	}
+	testCases := []struct {
+		name          string
+		oldJs         *jobset.JobSet
+		js            *jobset.JobSet
+		wantPodCounts int
+	}{
+		{
+			name:          "scaling up over the limit is rejected",
+			oldJs:         topLevelGangJobSet(2, nil),
+			js:            topLevelGangJobSet(60000, nil),
+			wantPodCounts: 1,
+		},
+		{
+			name:  "scaling down a JobSet that is already over the limit is allowed",
+			oldJs: topLevelGangJobSet(60000, nil),
+			js:    topLevelGangJobSet(59000, nil),
+		},
+		{
+			name:  "suspending a JobSet that is already over the limit is allowed",
+			oldJs: topLevelGangJobSet(60000, nil),
+			js: func() *jobset.JobSet {
+				js := topLevelGangJobSet(60000, nil)
+				js.Spec.Suspend = ptr.To(true)
+				return js
+			}(),
+		},
+		{
+			name:          "scaling up while replacing scheduling on a suspended JobSet is reported once",
+			oldJs:         suspend(topLevelGangJobSet(2, nil)),
+			js:            suspend(topLevelGangJobSet(60000, ptr.To[int32](2))),
+			wantPodCounts: 1,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			features.SetFeatureGateDuringTest(t, features.ElasticJobSet, true)
+			features.SetFeatureGateDuringTest(t, features.JobSetWorkloadAwareSchedulingAPI, true)
+			webhook := &jobSetWebhook{client: fake.NewFakeClient()}
+			_, err := webhook.ValidateUpdate(context.TODO(), tc.oldJs, tc.js)
+			got := 0
+			if err != nil {
+				var statusErr *apierrors.StatusError
+				require.ErrorAs(t, err, &statusErr)
+				for _, cause := range statusErr.ErrStatus.Details.Causes {
+					if strings.Contains(cause.Message, podCountMsg) {
+						got++
+					} else {
+						assert.Failf(t, "unexpected cause", "%s: %s", cause.Field, cause.Message)
+					}
+				}
+			}
+			assert.Equal(t, tc.wantPodCounts, got, "pod count errors, err: %v", err)
 		})
 	}
 }
