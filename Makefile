@@ -55,6 +55,8 @@ JOBSET_CHART_DIR := charts/jobset
 # Excludes ./test/e2e/scheduling/..., which requires a WAS-enabled cluster
 # and is run separately via `make test-e2e-kind-scheduling`.
 E2E_TEST_PATH ?= ./test/e2e ./test/e2e/customconfigs/...
+# Released JobSet version that `make test-e2e-kind-upgrade` upgrades from.
+JOBSET_UPGRADE_FROM_VERSION ?= v0.13.1
 E2E_KIND_VERSION ?= kindest/node:v1.34.0
 USE_EXISTING_CLUSTER ?= false
 # E2E config folder to use (e.g., "default", "certmanager", etc.)
@@ -403,6 +405,7 @@ code-generator:
 openapi-gen:
 	@GOBIN=$(PROJECT_DIR)/bin GO111MODULE=on $(GO_CMD) install k8s.io/kube-openapi/cmd/openapi-gen@latest
 	$(PROJECT_DIR)/bin/openapi-gen --go-header-file hack/boilerplate.go.txt --output-dir api/jobset/v1alpha2 --output-pkg api/jobset/v1alpha2 --output-file openapi_generated.go --alsologtostderr ./api/jobset/v1alpha2
+	$(PROJECT_DIR)/bin/openapi-gen --go-header-file hack/boilerplate.go.txt --output-dir api/jobset/v1 --output-pkg api/jobset/v1 --output-file openapi_generated.go --alsologtostderr ./api/jobset/v1
 
 .PHONY: envtest
 envtest: $(ENVTEST) ## Download setup-envtest locally if necessary.
@@ -436,6 +439,11 @@ test-e2e-kind: manifests kustomize fmt vet envtest ginkgo kind-image-build
 .PHONY: test-e2e-kind-customconfigs
 test-e2e-kind-customconfigs: E2E_TEST_PATH = ./test/e2e/customconfigs/...
 test-e2e-kind-customconfigs: test-e2e-kind
+
+.PHONY: test-e2e-kind-upgrade
+test-e2e-kind-upgrade: E2E_TEST_PATH = ./test/e2e/upgrade/...
+test-e2e-kind-upgrade: export JOBSET_UPGRADE_FROM_VERSION := $(JOBSET_UPGRADE_FROM_VERSION)
+test-e2e-kind-upgrade: test-e2e-kind ## Install JobSet $(JOBSET_UPGRADE_FROM_VERSION), create JobSets, upgrade to the current build and validate.
 
 ## WAS (Workload-Aware Scheduling) Kind cluster management
 # WAS targets build a Kind node image from a pinned Kubernetes release
