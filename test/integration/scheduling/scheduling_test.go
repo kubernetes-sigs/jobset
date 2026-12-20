@@ -28,6 +28,7 @@ import (
 	"github.com/onsi/gomega"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -113,8 +114,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 			ginkgo.By("rejecting top-level scheduling on a suspended update")
 			js.Spec.Scheduling = &jobset.JobSetScheduling{
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
-					{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
-					{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+					{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+					{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 				},
 			}
 			js.Spec.Suspend = ptr.To(true)
@@ -129,13 +130,13 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 			}, timeout, interval).Should(gomega.Succeed())
 		},
 		ginkgo.Entry("DependsOn with explicit Gang", false,
-			&jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}}),
+			&jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}}),
 		ginkgo.Entry("InOrder with explicit Gang", true,
-			&jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}}),
+			&jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}}),
 		ginkgo.Entry("DependsOn with explicit Basic", false,
-			&jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{}}}),
+			&jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{}}}),
 		ginkgo.Entry("InOrder with explicit Basic", true,
-			&jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{}}}),
+			&jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{}}}),
 		ginkgo.Entry("DependsOn with defaulted top-level gang (empty scheduling)", false,
 			&jobset.JobSetScheduling{}),
 		ginkgo.Entry("InOrder with defaulted top-level gang (empty scheduling)", true,
@@ -197,8 +198,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 		ginkgo.Entry("top-level composite gang minGroupCount is not supported",
 			[]jobset.ReplicatedJob{makeRJob("workers", 1, 1, 1)},
 			&jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
 				},
 			},
 			"minGroupCount is not supported"),
@@ -207,8 +208,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 			&jobset.JobSetScheduling{
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{{
 					TargetReplicatedJobs: []string{"workers"},
-					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-						Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
+					SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+						Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
 					},
 				}},
 			},
@@ -216,16 +217,16 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 		ginkgo.Entry("top-level composite policy with both basic and gang",
 			[]jobset.ReplicatedJob{makeRJob("workers", 1, 1, 1)},
 			&jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
-					Gang:  &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+					Gang:  &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 				},
 			},
 			"exactly one of basic or gang must be set"),
 		ginkgo.Entry("top-level composite policy with neither basic nor gang",
 			[]jobset.ReplicatedJob{makeRJob("workers", 1, 1, 1)},
 			&jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{},
 			},
 			"exactly one of basic or gang must be set"),
 		ginkgo.Entry("per-Job pod policy gang minCount must be positive",
@@ -234,8 +235,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{{
 					TargetReplicatedJobs: []string{"workers"},
 					Job: &jobset.JobScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](-1)},
+						SchedulingPolicy: &schedulingv1.WorkloadPodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](-1)},
 						},
 					},
 				}},
@@ -247,9 +248,9 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{{
 					TargetReplicatedJobs: []string{"workers"},
 					Job: &jobset.JobScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{
-							Basic: &schedulingv1alpha3.WorkloadPodGroupBasicSchedulingPolicy{},
-							Gang:  &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadPodGroupSchedulingPolicy{
+							Basic: &schedulingv1.WorkloadPodGroupBasicSchedulingPolicy{},
+							Gang:  &schedulingv1.WorkloadPodGroupGangSchedulingPolicy{},
 						},
 					},
 				}},
@@ -261,7 +262,7 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{{
 					TargetReplicatedJobs: []string{"workers"},
 					Job: &jobset.JobScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadPodGroupSchedulingPolicy{},
 					},
 				}},
 			},
@@ -271,9 +272,9 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 			&jobset.JobSetScheduling{
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{{
 					TargetReplicatedJobs: []string{"workers"},
-					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-						Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
-						Gang:  &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+					SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+						Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+						Gang:  &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 					},
 				}},
 			},
@@ -283,15 +284,15 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 			&jobset.JobSetScheduling{
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{{
 					TargetReplicatedJobs: []string{"workers"},
-					SchedulingPolicy:     &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{},
+					SchedulingPolicy:     &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{},
 				}},
 			},
 			"exactly one of basic or gang must be set"),
 		ginkgo.Entry("top-level policy cannot be combined with replicatedJobs",
 			[]jobset.ReplicatedJob{makeRJob("workers", 1, 1, 1)},
 			&jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 				},
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{{TargetReplicatedJobs: []string{"workers"}}},
 			},
@@ -310,8 +311,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 			&jobset.JobSetScheduling{
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{{
 					TargetReplicatedJobs: []string{"workers"},
-					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-						Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+					SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+						Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 					},
 					Job: &jobset.JobScheduling{},
 				}},
@@ -350,15 +351,15 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 		ginkgo.Entry("top-level gang policy without minGroupCount",
 			[]jobset.ReplicatedJob{makeRJob("workers", 1, 1, 1)},
 			&jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 				},
 			}),
 		ginkgo.Entry("top-level basic policy",
 			[]jobset.ReplicatedJob{makeRJob("workers", 1, 1, 1)},
 			&jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 				},
 			}),
 		ginkgo.Entry("per-ReplicatedJob composite gang policy (no top-level fields)",
@@ -366,8 +367,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 			&jobset.JobSetScheduling{
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{{
 					TargetReplicatedJobs: []string{"workers"},
-					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-						Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+					SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+						Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 					},
 				}},
 			}),
@@ -377,8 +378,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{{
 					TargetReplicatedJobs: []string{"workers"},
 					Job: &jobset.JobScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](2)},
+						SchedulingPolicy: &schedulingv1.WorkloadPodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](2)},
 						},
 					},
 				}},
@@ -401,14 +402,14 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 					{
 						TargetReplicatedJobs: []string{"driver"},
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 						},
 					},
 					{
 						TargetReplicatedJobs: []string{"workers"},
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 						},
 					},
 				},
@@ -465,8 +466,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 					{
 						TargetReplicatedJobs: []string{target},
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 						},
 					},
 				},
@@ -521,8 +522,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 					{
 						TargetReplicatedJobs: []string{"workers"},
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 						},
 					},
 				},
@@ -608,17 +609,17 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 					{
 						TargetReplicatedJobs: []string{"driver"},
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 						},
 					},
 					{
 						TargetReplicatedJobs: []string{"workers"},
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 						},
-						SchedulingConstraints: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-							Topology: []schedulingv1alpha3.TopologyConstraint{
+						SchedulingConstraints: &schedulingv1.WorkloadCompositePodGroupSchedulingConstraints{
+							Topology: []schedulingv1.WorkloadTopologyConstraint{
 								{Key: "topology.kubernetes.io/rack"},
 							},
 						},
@@ -674,8 +675,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 				makeRJob("workers", 2, 2, 2),
 			},
 			&jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 				},
 			},
 		)
@@ -717,8 +718,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 		js := makeSchedulingJobSet("sched-cleanup", nsObj.Name,
 			[]jobset.ReplicatedJob{makeRJob("workers", 1, 1, 1)},
 			&jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 				},
 			},
 		)
@@ -756,8 +757,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 				makeRJob("workers", 4, 2, 2),
 			},
 			&jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 				},
 			},
 		)
@@ -846,8 +847,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 				makeRJob("workers", 2, 1, 1),
 			},
 			&jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 				},
 			},
 		)
@@ -879,8 +880,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 		js := makeSchedulingJobSet("sched-suspended", nsObj.Name,
 			[]jobset.ReplicatedJob{makeRJob("workers", 2, 2, 2)},
 			&jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 				},
 			},
 		)
@@ -916,8 +917,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 		js := makeSchedulingJobSet("sched-resume", nsObj.Name,
 			[]jobset.ReplicatedJob{makeRJob("workers", 2, 2, 2)},
 			&jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 				},
 			},
 		)
@@ -969,8 +970,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 		js := makeSchedulingJobSet("sched-del-suspend", nsObj.Name,
 			[]jobset.ReplicatedJob{makeRJob("workers", 2, 2, 2)},
 			&jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 				},
 			},
 		)
@@ -1030,14 +1031,14 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 					{
 						TargetReplicatedJobs: []string{"driver"},
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 						},
 					},
 					{
 						TargetReplicatedJobs: []string{"workers"},
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 						},
 					},
 				},
@@ -1136,8 +1137,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 			[]jobset.ReplicatedJob{driverRJ, workersRJ},
 			&jobset.JobSetScheduling{
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
-					{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
-					{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+					{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+					{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 				},
 			},
 		)
@@ -1199,8 +1200,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 			},
 			&jobset.JobSetScheduling{
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
-					{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
-					{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+					{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+					{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 				},
 			},
 		)
@@ -1256,14 +1257,14 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 					{
 						TargetReplicatedJobs: []string{"launcher"},
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 						},
 					},
 					{
 						TargetReplicatedJobs: []string{"worker"},
 						Job: &jobset.JobScheduling{
-							DisruptionMode: &schedulingv1alpha3.WorkloadPodGroupDisruptionMode{All: &schedulingv1alpha3.WorkloadPodGroupAllDisruptionMode{}},
+							DisruptionMode: &schedulingv1.WorkloadPodGroupDisruptionMode{All: &schedulingv1.WorkloadPodGroupAllDisruptionMode{}},
 						},
 					},
 				},
@@ -1365,8 +1366,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 		js := makeSchedulingJobSet("sched-elastic", nsObj.Name,
 			[]jobset.ReplicatedJob{makeRJob("workers", 1, 2, 2)},
 			&jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 				},
 			},
 		)
@@ -1447,8 +1448,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 					{
 						TargetReplicatedJobs: []string{rjobA, rjobB},
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 						},
 					},
 				},
@@ -1541,10 +1542,10 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration", func() {
 		driver := makeRJob("driver", 1, 1, 1)
 		workers := makeRJob("workers", 2, 2, 2)
 		nativeScheduling := &batchv1.JobSchedulingConfiguration{
-			SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{
-				Gang: &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{},
+			SchedulingPolicy: &schedulingv1.WorkloadPodGroupSchedulingPolicy{
+				Gang: &schedulingv1.WorkloadPodGroupGangSchedulingPolicy{},
 			},
-			DisruptionMode: &schedulingv1alpha3.WorkloadPodGroupDisruptionMode{All: &schedulingv1alpha3.WorkloadPodGroupAllDisruptionMode{}},
+			DisruptionMode: &schedulingv1.WorkloadPodGroupDisruptionMode{All: &schedulingv1.WorkloadPodGroupAllDisruptionMode{}},
 		}
 		workers.Template.Spec.Scheduling = nativeScheduling
 
@@ -1610,8 +1611,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling resume integration", func() {
 
 		js := makeSchedulingJobSet("sched-resume-change", nsObj.Name,
 			[]jobset.ReplicatedJob{makeRJob("workers", 1, 1, 1)},
-			&jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-				Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+			&jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+				Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 			}})
 		gomega.Expect(k8sClient.Create(ctx, js)).To(gomega.Succeed())
 		gomega.Eventually(func(g gomega.Gomega) {
@@ -1655,7 +1656,7 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling resume integration", func() {
 			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(js), &current)).To(gomega.Succeed())
 			current.Spec.Scheduling = &jobset.JobSetScheduling{ReplicatedJobs: []jobset.ReplicatedJobScheduling{{
 				TargetReplicatedJobs: []string{"workers"},
-				SchedulingPolicy:     &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{}},
+				SchedulingPolicy:     &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{}},
 			}}}
 			g.Expect(k8sClient.Update(ctx, &current)).To(gomega.Succeed())
 		}, timeout, interval).Should(gomega.Succeed())
@@ -1715,8 +1716,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling top-level Basic integration",
 			makeRJob("driver", 1, 1, 1),
 			makeRJob("workers", 2, 2, 2),
 		}, &jobset.JobSetScheduling{
-			SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-				Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+			SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+				Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 			},
 		})
 		gomega.Expect(k8sClient.Create(ctx, js)).To(gomega.Succeed())
@@ -1758,17 +1759,17 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling DRA ResourceClaims integratio
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 					{
 						TargetReplicatedJobs: []string{"driver"},
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 						},
 					},
 					{
 						TargetReplicatedJobs: []string{"workers"},
 						Job: &jobset.JobScheduling{
-							SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{
-								Gang: &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](1)},
+							SchedulingPolicy: &schedulingv1.WorkloadPodGroupSchedulingPolicy{
+								Gang: &schedulingv1.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](1)},
 							},
-							ResourceClaims: []schedulingv1alpha3.WorkloadPodGroupResourceClaim{
+							ResourceClaims: []schedulingv1.WorkloadPodGroupResourceClaim{
 								{
 									Name:                      "imex-channel",
 									ResourceClaimTemplateName: ptr.To("imex-channel-template"),
@@ -1847,10 +1848,10 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling DRA ResourceClaims integratio
 					{
 						TargetReplicatedJobs: []string{"workers"},
 						Job: &jobset.JobScheduling{
-							SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{
-								Gang: &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](1)},
+							SchedulingPolicy: &schedulingv1.WorkloadPodGroupSchedulingPolicy{
+								Gang: &schedulingv1.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](1)},
 							},
-							ResourceClaims: []schedulingv1alpha3.WorkloadPodGroupResourceClaim{
+							ResourceClaims: []schedulingv1.WorkloadPodGroupResourceClaim{
 								{
 									Name:              "shared-tpu-slice",
 									ResourceClaimName: ptr.To("pre-allocated-tpu"),
@@ -1895,15 +1896,15 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling DRA ResourceClaims integratio
 					{
 						TargetReplicatedJobs: []string{"workers"},
 						Job: &jobset.JobScheduling{
-							SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{
-								Gang: &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{},
+							SchedulingPolicy: &schedulingv1.WorkloadPodGroupSchedulingPolicy{
+								Gang: &schedulingv1.WorkloadPodGroupGangSchedulingPolicy{},
 							},
-							SchedulingConstraints: &schedulingv1alpha3.WorkloadPodGroupSchedulingConstraints{
-								Topology: []schedulingv1alpha3.TopologyConstraint{
+							SchedulingConstraints: &schedulingv1.WorkloadPodGroupSchedulingConstraints{
+								Topology: []schedulingv1.WorkloadTopologyConstraint{
 									{Key: "topology.kubernetes.io/rack"},
 								},
 							},
-							ResourceClaims: []schedulingv1alpha3.WorkloadPodGroupResourceClaim{
+							ResourceClaims: []schedulingv1.WorkloadPodGroupResourceClaim{
 								{
 									Name:                      "imex-channel",
 									ResourceClaimTemplateName: ptr.To("imex-template"),
@@ -1963,10 +1964,10 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling DRA ResourceClaims integratio
 					{
 						TargetReplicatedJobs: []string{"workers"},
 						Job: &jobset.JobScheduling{
-							SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{
-								Gang: &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](1)},
+							SchedulingPolicy: &schedulingv1.WorkloadPodGroupSchedulingPolicy{
+								Gang: &schedulingv1.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](1)},
 							},
-							ResourceClaims: []schedulingv1alpha3.WorkloadPodGroupResourceClaim{
+							ResourceClaims: []schedulingv1.WorkloadPodGroupResourceClaim{
 								{
 									Name:                      "tpu-slice",
 									ResourceClaimTemplateName: ptr.To("tpu-slice-template"),
@@ -2111,8 +2112,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling integration (feature gate dis
 			var latest jobset.JobSet
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: js.Name, Namespace: nsObj.Name}, &latest)).To(gomega.Succeed())
 			latest.Spec.Scheduling = &jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 				},
 			}
 			g.Expect(k8sClient.Update(ctx, &latest)).To(gomega.Succeed())

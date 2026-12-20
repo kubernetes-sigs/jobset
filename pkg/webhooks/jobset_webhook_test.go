@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -839,8 +839,8 @@ func TestJobSetDefaulting(t *testing.T) {
 						},
 					},
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 						},
 					},
 				},
@@ -924,8 +924,8 @@ func TestJobSetDefaulting(t *testing.T) {
 							{
 								TargetReplicatedJobs: []string{"workers"},
 								Job: &jobset.JobScheduling{
-									SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{
-										Gang: &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{},
+									SchedulingPolicy: &schedulingv1.WorkloadPodGroupSchedulingPolicy{
+										Gang: &schedulingv1.WorkloadPodGroupGangSchedulingPolicy{},
 									},
 								},
 							},
@@ -957,8 +957,8 @@ func TestJobSetDefaulting(t *testing.T) {
 							{
 								TargetReplicatedJobs: []string{"workers"},
 								Job: &jobset.JobScheduling{
-									SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{
-										Gang: &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{},
+									SchedulingPolicy: &schedulingv1.WorkloadPodGroupSchedulingPolicy{
+										Gang: &schedulingv1.WorkloadPodGroupGangSchedulingPolicy{},
 									},
 								},
 							},
@@ -1061,7 +1061,7 @@ func TestValidateCreate(t *testing.T) {
 
 	maxManagedByLength := 63
 	tooLongControllerName := "foo.bar/" + strings.Repeat("a", maxManagedByLength)
-	tooLongControllerNameError := field.TooLongMaxLength(managedByFieldPath, tooLongControllerName, maxManagedByLength)
+	tooLongControllerNameError := field.TooLong(managedByFieldPath, tooLongControllerName, maxManagedByLength)
 
 	validObjectMeta := metav1.ObjectMeta{
 		Name: "js",
@@ -3657,8 +3657,8 @@ func TestValidateCreate(t *testing.T) {
 						},
 					},
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
 						},
 					},
 				},
@@ -3744,8 +3744,8 @@ func TestValidateCreate(t *testing.T) {
 					SuccessPolicy:  &jobset.SuccessPolicy{Operator: jobset.OperatorAll},
 					ReplicatedJobs: []jobset.ReplicatedJob{},
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
 						},
 					},
 				},
@@ -3777,8 +3777,8 @@ func TestValidateCreate(t *testing.T) {
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 							{
 								TargetReplicatedJobs: []string{"driver"},
-								SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-									Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
+								SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+									Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
 								},
 							},
 						},
@@ -3812,14 +3812,14 @@ func TestValidateCreate(t *testing.T) {
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 							{
 								TargetReplicatedJobs: []string{"driver"},
-								SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-									Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
+								SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+									Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
 								},
 							},
 							{
 								TargetReplicatedJobs: []string{"workers"},
-								SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-									Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
+								SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+									Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
 								},
 							},
 						},
@@ -3913,9 +3913,9 @@ func TestValidateCreate(t *testing.T) {
 						},
 					},
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
-							Gang:  &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+							Gang:  &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
 						},
 					},
 				},
@@ -3958,8 +3958,8 @@ func TestValidateCreate(t *testing.T) {
 						},
 					},
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
 						},
 					},
 				},
@@ -3989,8 +3989,8 @@ func TestValidateCreate(t *testing.T) {
 						},
 					},
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
 						},
 					},
 				},
@@ -4017,8 +4017,8 @@ func TestValidateCreate(t *testing.T) {
 						},
 					},
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)},
 						},
 					},
 				},
@@ -4064,7 +4064,7 @@ func TestValidateCreate(t *testing.T) {
 							{
 								TargetReplicatedJobs: []string{"workers"},
 								Job: &jobset.JobScheduling{
-									DisruptionMode: &schedulingv1alpha3.WorkloadPodGroupDisruptionMode{All: &schedulingv1alpha3.WorkloadPodGroupAllDisruptionMode{}},
+									DisruptionMode: &schedulingv1.WorkloadPodGroupDisruptionMode{All: &schedulingv1.WorkloadPodGroupAllDisruptionMode{}},
 								},
 							},
 						},
@@ -4125,8 +4125,8 @@ func TestValidateCreate(t *testing.T) {
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 							{
 								TargetReplicatedJobs: []string{"workers"},
-								SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-									Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
+								SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+									Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
 								},
 								Job: &jobset.JobScheduling{},
 							},
@@ -4156,8 +4156,8 @@ func TestValidateCreate(t *testing.T) {
 							{
 								TargetReplicatedJobs: []string{"workers"},
 								Job: &jobset.JobScheduling{
-									SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{
-										Gang: &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](5)},
+									SchedulingPolicy: &schedulingv1.WorkloadPodGroupSchedulingPolicy{
+										Gang: &schedulingv1.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](5)},
 									},
 								},
 							},
@@ -4262,8 +4262,8 @@ func TestValidateCreate(t *testing.T) {
 						},
 					},
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 						},
 					},
 				},
@@ -4709,8 +4709,8 @@ func TestValidateUpdate(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					ReplicatedJobs: validReplicatedJobs,
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 						},
 					},
 				},
@@ -4720,8 +4720,8 @@ func TestValidateUpdate(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					ReplicatedJobs: validReplicatedJobs,
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
 						},
 					},
 				},
@@ -4737,8 +4737,8 @@ func TestValidateUpdate(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					ReplicatedJobs: validReplicatedJobs,
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
 						},
 					},
 				},
@@ -4761,8 +4761,8 @@ func TestValidateUpdate(t *testing.T) {
 					Suspend:        ptr.To(true),
 					ReplicatedJobs: validReplicatedJobs,
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 						},
 					},
 				},
@@ -4773,8 +4773,8 @@ func TestValidateUpdate(t *testing.T) {
 					Suspend:        ptr.To(true),
 					ReplicatedJobs: validReplicatedJobs,
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
 						},
 					},
 				},
@@ -4803,8 +4803,8 @@ func TestValidateUpdate(t *testing.T) {
 					Suspend:        ptr.To(true),
 					ReplicatedJobs: validReplicatedJobs,
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
 						},
 					},
 				},
@@ -4844,8 +4844,8 @@ func TestValidateUpdate(t *testing.T) {
 					Suspend:        ptr.To(true),
 					ReplicatedJobs: validReplicatedJobs,
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
 						},
 					},
 				},
@@ -4869,8 +4869,8 @@ func TestValidateUpdate(t *testing.T) {
 					Suspend:        ptr.To(true),
 					ReplicatedJobs: validReplicatedJobs,
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 						},
 					},
 				},
@@ -4881,8 +4881,8 @@ func TestValidateUpdate(t *testing.T) {
 					Suspend:        ptr.To(true),
 					ReplicatedJobs: validReplicatedJobs,
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
 						},
 					},
 				},
@@ -4903,7 +4903,7 @@ func TestValidateUpdate(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					Suspend:        ptr.To(true),
 					ReplicatedJobs: validReplicatedJobs,
-					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{}}},
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{}}},
 				},
 			},
 			oldJs: &jobset.JobSet{
@@ -4911,7 +4911,7 @@ func TestValidateUpdate(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					Suspend:        ptr.To(true),
 					ReplicatedJobs: validReplicatedJobs,
-					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)}}},
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)}}},
 				},
 			},
 			want: field.ErrorList{field.Invalid(field.NewPath("spec").Child("scheduling"), "", "field is immutable")}.ToAggregate(),
@@ -4922,7 +4922,7 @@ func TestValidateUpdate(t *testing.T) {
 				ObjectMeta: validObjectMeta,
 				Spec: jobset.JobSetSpec{
 					ReplicatedJobs: validReplicatedJobs,
-					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{}}},
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{}}},
 				},
 			},
 			oldJs: &jobset.JobSet{
@@ -4930,7 +4930,7 @@ func TestValidateUpdate(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					Suspend:        ptr.To(true),
 					ReplicatedJobs: validReplicatedJobs,
-					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)}}},
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)}}},
 				},
 				Status: jobset.JobSetStatus{Conditions: []metav1.Condition{{
 					Type:   string(jobset.JobSetSuspended),
@@ -4948,14 +4948,14 @@ func TestValidateUpdate(t *testing.T) {
 				},
 				Spec: jobset.JobSetSpec{
 					ReplicatedJobs: validReplicatedJobs,
-					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 				},
 			},
 			oldJs: &jobset.JobSet{
 				ObjectMeta: validObjectMeta,
 				Spec: jobset.JobSetSpec{
 					ReplicatedJobs: validReplicatedJobs,
-					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 				},
 			},
 			enableSchedulingAPI: true,
@@ -4974,7 +4974,7 @@ func TestValidateUpdate(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					Suspend:        ptr.To(true),
 					ReplicatedJobs: validReplicatedJobs,
-					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 				},
 			},
 			oldJs: &jobset.JobSet{
@@ -5009,7 +5009,7 @@ func TestValidateUpdate(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					Suspend:        ptr.To(true),
 					ReplicatedJobs: validReplicatedJobs,
-					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 				},
 			},
 			oldJs: &jobset.JobSet{
@@ -5019,7 +5019,7 @@ func TestValidateUpdate(t *testing.T) {
 				},
 				Spec: jobset.JobSetSpec{
 					ReplicatedJobs: validReplicatedJobs,
-					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 				},
 			},
 			enableSchedulingAPI: true,
@@ -5040,7 +5040,7 @@ func TestValidateUpdate(t *testing.T) {
 						rjobs[1].Template.Spec.Template.Annotations = map[string]string{jobset.ExclusiveKey: "rack"}
 						return rjobs
 					}(),
-					Scheduling: &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+					Scheduling: &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 				},
 			},
 			oldJs: &jobset.JobSet{
@@ -5051,7 +5051,7 @@ func TestValidateUpdate(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					Suspend:        ptr.To(true),
 					ReplicatedJobs: validReplicatedJobs,
-					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 				},
 			},
 			enableSchedulingAPI: true,
@@ -6216,8 +6216,8 @@ func TestValidateUpdate(t *testing.T) {
 						},
 					},
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](4)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](4)},
 						},
 					},
 				},
@@ -6239,8 +6239,8 @@ func TestValidateUpdate(t *testing.T) {
 						},
 					},
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](4)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](4)},
 						},
 					},
 				},
@@ -6271,8 +6271,8 @@ func TestValidateUpdate(t *testing.T) {
 							{
 								TargetReplicatedJobs: []string{"workers"},
 								Job: &jobset.JobScheduling{
-									SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{
-										Gang: &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](3)},
+									SchedulingPolicy: &schedulingv1.WorkloadPodGroupSchedulingPolicy{
+										Gang: &schedulingv1.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](3)},
 									},
 								},
 							},
@@ -6301,8 +6301,8 @@ func TestValidateUpdate(t *testing.T) {
 							{
 								TargetReplicatedJobs: []string{"workers"},
 								Job: &jobset.JobScheduling{
-									SchedulingPolicy: &schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy{
-										Gang: &schedulingv1alpha3.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](3)},
+									SchedulingPolicy: &schedulingv1.WorkloadPodGroupSchedulingPolicy{
+										Gang: &schedulingv1.WorkloadPodGroupGangSchedulingPolicy{MinCount: ptr.To[int32](3)},
 									},
 								},
 							},
@@ -6333,8 +6333,8 @@ func TestValidateUpdate(t *testing.T) {
 						},
 					},
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
 						},
 					},
 				},
@@ -6356,8 +6356,8 @@ func TestValidateUpdate(t *testing.T) {
 						},
 					},
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](2)},
 						},
 					},
 				},
@@ -6399,7 +6399,7 @@ func TestValidateUpdate(t *testing.T) {
 }
 
 func TestValidateExclusivePlacementWithScheduling(t *testing.T) {
-	basic := &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{}}
+	basic := &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{}}
 	exclusive := map[string]string{jobset.ExclusiveKey: "rack"}
 	exclusiveWithNodeSelector := map[string]string{jobset.ExclusiveKey: "rack", jobset.NodeSelectorStrategyKey: "true"}
 	rjob := func(name string, jobAnnotations, podAnnotations map[string]string) jobset.ReplicatedJob {

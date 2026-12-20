@@ -22,7 +22,7 @@ package v1alpha2
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/api/scheduling/v1alpha3"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -114,22 +114,22 @@ func (in *JobScheduling) DeepCopyInto(out *JobScheduling) {
 	*out = *in
 	if in.SchedulingPolicy != nil {
 		in, out := &in.SchedulingPolicy, &out.SchedulingPolicy
-		*out = new(v1alpha3.WorkloadPodGroupSchedulingPolicy)
+		*out = new(schedulingv1.WorkloadPodGroupSchedulingPolicy)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.SchedulingConstraints != nil {
 		in, out := &in.SchedulingConstraints, &out.SchedulingConstraints
-		*out = new(v1alpha3.WorkloadPodGroupSchedulingConstraints)
+		*out = new(schedulingv1.WorkloadPodGroupSchedulingConstraints)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.DisruptionMode != nil {
 		in, out := &in.DisruptionMode, &out.DisruptionMode
-		*out = new(v1alpha3.WorkloadPodGroupDisruptionMode)
+		*out = new(schedulingv1.WorkloadPodGroupDisruptionMode)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.ResourceClaims != nil {
 		in, out := &in.ResourceClaims, &out.ResourceClaims
-		*out = make([]v1alpha3.WorkloadPodGroupResourceClaim, len(*in))
+		*out = make([]schedulingv1.WorkloadPodGroupResourceClaim, len(*in))
 		for i := range *in {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
@@ -210,17 +210,17 @@ func (in *JobSetScheduling) DeepCopyInto(out *JobSetScheduling) {
 	*out = *in
 	if in.SchedulingPolicy != nil {
 		in, out := &in.SchedulingPolicy, &out.SchedulingPolicy
-		*out = new(v1alpha3.WorkloadCompositePodGroupSchedulingPolicy)
+		*out = new(schedulingv1.WorkloadCompositePodGroupSchedulingPolicy)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.SchedulingConstraints != nil {
 		in, out := &in.SchedulingConstraints, &out.SchedulingConstraints
-		*out = new(v1alpha3.WorkloadCompositePodGroupSchedulingConstraints)
+		*out = new(schedulingv1.WorkloadCompositePodGroupSchedulingConstraints)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.DisruptionMode != nil {
 		in, out := &in.DisruptionMode, &out.DisruptionMode
-		*out = new(v1alpha3.WorkloadCompositePodGroupDisruptionMode)
+		*out = new(schedulingv1.WorkloadCompositePodGroupDisruptionMode)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.ReplicatedJobs != nil {
@@ -425,17 +425,17 @@ func (in *ReplicatedJobScheduling) DeepCopyInto(out *ReplicatedJobScheduling) {
 	}
 	if in.SchedulingPolicy != nil {
 		in, out := &in.SchedulingPolicy, &out.SchedulingPolicy
-		*out = new(v1alpha3.WorkloadCompositePodGroupSchedulingPolicy)
+		*out = new(schedulingv1.WorkloadCompositePodGroupSchedulingPolicy)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.SchedulingConstraints != nil {
 		in, out := &in.SchedulingConstraints, &out.SchedulingConstraints
-		*out = new(v1alpha3.WorkloadCompositePodGroupSchedulingConstraints)
+		*out = new(schedulingv1.WorkloadCompositePodGroupSchedulingConstraints)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.DisruptionMode != nil {
 		in, out := &in.DisruptionMode, &out.DisruptionMode
-		*out = new(v1alpha3.WorkloadCompositePodGroupDisruptionMode)
+		*out = new(schedulingv1.WorkloadCompositePodGroupDisruptionMode)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.Job != nil {

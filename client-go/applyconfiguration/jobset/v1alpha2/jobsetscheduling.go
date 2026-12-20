@@ -18,7 +18,7 @@ limitations under the License.
 package v1alpha2
 
 import (
-	v1alpha3 "k8s.io/api/scheduling/v1alpha3"
+	v1 "k8s.io/api/scheduling/v1"
 )
 
 // JobSetSchedulingApplyConfiguration represents a declarative configuration of the JobSetScheduling type for use
@@ -51,13 +51,13 @@ type JobSetSchedulingApplyConfiguration struct {
 	// spanning the whole JobSet could never reach its minCount while Jobs are created
 	// sequentially. Configure Gang policies under replicatedJobs instead in that case.
 	// Mutually exclusive with replicatedJobs: see the type-level comment.
-	SchedulingPolicy *v1alpha3.WorkloadCompositePodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
+	SchedulingPolicy *v1.WorkloadCompositePodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
 	// schedulingConstraints defines composite-level topology constraints for the entire JobSet.
 	// Mutually exclusive with replicatedJobs: see the type-level comment.
-	SchedulingConstraints *v1alpha3.WorkloadCompositePodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
+	SchedulingConstraints *v1.WorkloadCompositePodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
 	// disruptionMode defines how the entire composite group can be disrupted.
 	// Mutually exclusive with replicatedJobs: see the type-level comment.
-	DisruptionMode *v1alpha3.WorkloadCompositePodGroupDisruptionMode `json:"disruptionMode,omitempty"`
+	DisruptionMode *v1.WorkloadCompositePodGroupDisruptionMode `json:"disruptionMode,omitempty"`
 	// replicatedJobs specifies per-ReplicatedJob composite-level scheduling overrides.
 	// Each entry targets one or more named ReplicatedJobs. Mutually exclusive with the
 	// top-level schedulingPolicy, schedulingConstraints, and disruptionMode fields: see
@@ -77,7 +77,7 @@ func JobSetScheduling() *JobSetSchedulingApplyConfiguration {
 // WithSchedulingPolicy sets the SchedulingPolicy field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the SchedulingPolicy field is set to the value of the last call.
-func (b *JobSetSchedulingApplyConfiguration) WithSchedulingPolicy(value v1alpha3.WorkloadCompositePodGroupSchedulingPolicy) *JobSetSchedulingApplyConfiguration {
+func (b *JobSetSchedulingApplyConfiguration) WithSchedulingPolicy(value v1.WorkloadCompositePodGroupSchedulingPolicy) *JobSetSchedulingApplyConfiguration {
 	b.SchedulingPolicy = &value
 	return b
 }
@@ -85,7 +85,7 @@ func (b *JobSetSchedulingApplyConfiguration) WithSchedulingPolicy(value v1alpha3
 // WithSchedulingConstraints sets the SchedulingConstraints field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the SchedulingConstraints field is set to the value of the last call.
-func (b *JobSetSchedulingApplyConfiguration) WithSchedulingConstraints(value v1alpha3.WorkloadCompositePodGroupSchedulingConstraints) *JobSetSchedulingApplyConfiguration {
+func (b *JobSetSchedulingApplyConfiguration) WithSchedulingConstraints(value v1.WorkloadCompositePodGroupSchedulingConstraints) *JobSetSchedulingApplyConfiguration {
 	b.SchedulingConstraints = &value
 	return b
 }
@@ -93,7 +93,7 @@ func (b *JobSetSchedulingApplyConfiguration) WithSchedulingConstraints(value v1a
 // WithDisruptionMode sets the DisruptionMode field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the DisruptionMode field is set to the value of the last call.
-func (b *JobSetSchedulingApplyConfiguration) WithDisruptionMode(value v1alpha3.WorkloadCompositePodGroupDisruptionMode) *JobSetSchedulingApplyConfiguration {
+func (b *JobSetSchedulingApplyConfiguration) WithDisruptionMode(value v1.WorkloadCompositePodGroupDisruptionMode) *JobSetSchedulingApplyConfiguration {
 	b.DisruptionMode = &value
 	return b
 }

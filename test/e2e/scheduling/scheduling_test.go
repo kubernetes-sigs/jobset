@@ -24,7 +24,6 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	schedulingv1 "k8s.io/api/scheduling/v1"
-	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
 	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -60,14 +59,14 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling E2E", func() {
 					ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 						{
 							TargetReplicatedJobs: []string{"driver"},
-							SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-								Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+							SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+								Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 							},
 						},
 						{
 							TargetReplicatedJobs: []string{"workers"},
-							SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-								Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+							SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+								Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 							},
 						},
 					},
@@ -139,8 +138,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling E2E", func() {
 				SuccessPolicy: &jobset.SuccessPolicy{Operator: jobset.OperatorAll},
 				Network:       &jobset.Network{EnableDNSHostnames: boolPtr(true)},
 				Scheduling: &jobset.JobSetScheduling{
-					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-						Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+					SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+						Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 					},
 					// No ReplicatedJobs → top-level gang.
 				},
@@ -244,8 +243,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling E2E", func() {
 				SuccessPolicy: &jobset.SuccessPolicy{Operator: jobset.OperatorAll},
 				Network:       &jobset.Network{EnableDNSHostnames: boolPtr(true)},
 				Scheduling: &jobset.JobSetScheduling{
-					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-						Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+					SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+						Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 					},
 				},
 				ReplicatedJobs: []jobset.ReplicatedJob{
@@ -335,8 +334,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling E2E", func() {
 				SuccessPolicy: &jobset.SuccessPolicy{Operator: jobset.OperatorAll},
 				Network:       &jobset.Network{EnableDNSHostnames: boolPtr(true)},
 				Scheduling: &jobset.JobSetScheduling{
-					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-						Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+					SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+						Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 					},
 				},
 				ReplicatedJobs: []jobset.ReplicatedJob{
@@ -422,8 +421,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling E2E", func() {
 				// top-level (or defaulted) policy with DependsOn is rejected by CEL.
 				Scheduling: &jobset.JobSetScheduling{
 					ReplicatedJobs: []jobset.ReplicatedJobScheduling{
-						{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
-						{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+						{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+						{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 					},
 				},
 				ReplicatedJobs: []jobset.ReplicatedJob{
@@ -569,11 +568,11 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling E2E", func() {
 			Spec: jobset.JobSetSpec{
 				SuccessPolicy: &jobset.SuccessPolicy{Operator: jobset.OperatorAll},
 				Scheduling: &jobset.JobSetScheduling{
-					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-						Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+					SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+						Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 					},
-					DisruptionMode: &schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode{
-						All: &schedulingv1alpha3.WorkloadCompositePodGroupAllDisruptionMode{},
+					DisruptionMode: &schedulingv1.WorkloadCompositePodGroupDisruptionMode{
+						All: &schedulingv1.WorkloadCompositePodGroupAllDisruptionMode{},
 					},
 				},
 				ReplicatedJobs: []jobset.ReplicatedJob{
@@ -638,11 +637,11 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling E2E", func() {
 			Spec: jobset.JobSetSpec{
 				SuccessPolicy: &jobset.SuccessPolicy{Operator: jobset.OperatorAll},
 				Scheduling: &jobset.JobSetScheduling{
-					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-						Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+					SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+						Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 					},
-					DisruptionMode: &schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode{
-						All: &schedulingv1alpha3.WorkloadCompositePodGroupAllDisruptionMode{},
+					DisruptionMode: &schedulingv1.WorkloadCompositePodGroupDisruptionMode{
+						All: &schedulingv1.WorkloadCompositePodGroupAllDisruptionMode{},
 					},
 				},
 				ReplicatedJobs: []jobset.ReplicatedJob{
@@ -722,8 +721,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling E2E", func() {
 				SuccessPolicy: &jobset.SuccessPolicy{Operator: jobset.OperatorAll},
 				Network:       &jobset.Network{EnableDNSHostnames: boolPtr(true)},
 				Scheduling: &jobset.JobSetScheduling{
-					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-						Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+					SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+						Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 					},
 				},
 				ReplicatedJobs: []jobset.ReplicatedJob{
@@ -847,14 +846,14 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling E2E", func() {
 					ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 						{
 							TargetReplicatedJobs: []string{"launcher"},
-							SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-								Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+							SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+								Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 							},
 						},
 						{
 							TargetReplicatedJobs: []string{"worker"},
 							Job: &jobset.JobScheduling{
-								DisruptionMode: &schedulingv1alpha3.WorkloadPodGroupDisruptionMode{All: &schedulingv1alpha3.WorkloadPodGroupAllDisruptionMode{}},
+								DisruptionMode: &schedulingv1.WorkloadPodGroupDisruptionMode{All: &schedulingv1.WorkloadPodGroupAllDisruptionMode{}},
 							},
 						},
 					},

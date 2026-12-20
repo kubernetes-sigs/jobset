@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
@@ -117,8 +117,8 @@ func TestBuildWorkload(t *testing.T) {
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 							{
 								TargetReplicatedJobs: []string{"driver"},
-								SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-									Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+								SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+									Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 								},
 							},
 						},
@@ -181,8 +181,8 @@ func TestBuildWorkloadGroupNameCollision(t *testing.T) {
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 					{
 						TargetReplicatedJobs: []string{"leader", "worker"},
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 						},
 					},
 				},
@@ -376,8 +376,8 @@ func TestPolicyResolutionThroughBuildWorkload(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
 				Spec: jobset.JobSetSpec{
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](5)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](5)},
 						},
 					},
 					ReplicatedJobs: []jobset.ReplicatedJob{
@@ -395,8 +395,8 @@ func TestPolicyResolutionThroughBuildWorkload(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
 				Spec: jobset.JobSetSpec{
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 						},
 					},
 					ReplicatedJobs: []jobset.ReplicatedJob{
@@ -419,8 +419,8 @@ func TestPolicyResolutionThroughBuildWorkload(t *testing.T) {
 					StartupPolicy: &jobset.StartupPolicy{StartupPolicyOrder: jobset.InOrder},
 					Scheduling: &jobset.JobSetScheduling{
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
-							{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
-							{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+							{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+							{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 						},
 					},
 					ReplicatedJobs: []jobset.ReplicatedJob{
@@ -443,8 +443,8 @@ func TestPolicyResolutionThroughBuildWorkload(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					Scheduling: &jobset.JobSetScheduling{
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{}, // force per-RJ mode
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 						},
 					},
 					ReplicatedJobs: []jobset.ReplicatedJob{
@@ -461,14 +461,14 @@ func TestPolicyResolutionThroughBuildWorkload(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
 				Spec: jobset.JobSetSpec{
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](10)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](10)},
 						},
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 							{
 								TargetReplicatedJobs: []string{"driver"},
-								SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-									Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+								SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+									Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 								},
 							},
 						},
@@ -490,8 +490,8 @@ func TestPolicyResolutionThroughBuildWorkload(t *testing.T) {
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 							{
 								TargetReplicatedJobs: []string{"workers"},
-								SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-									Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](16)},
+								SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+									Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](16)},
 								},
 							},
 						},
@@ -514,8 +514,8 @@ func TestPolicyResolutionThroughBuildWorkload(t *testing.T) {
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 							{
 								TargetReplicatedJobs: []string{"workers"},
-								SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-									Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+								SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+									Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 								},
 							},
 						},
@@ -633,10 +633,10 @@ func TestPodGroupTemplatesThroughBuildWorkload(t *testing.T) {
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 							{
 								TargetReplicatedJobs: []string{"workers"},
-								SchedulingConstraints: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-									Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "topology.kubernetes.io/rack"}},
+								SchedulingConstraints: &schedulingv1.WorkloadCompositePodGroupSchedulingConstraints{
+									Topology: []schedulingv1.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/rack"}},
 								},
-								DisruptionMode: &schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode{All: &schedulingv1alpha3.WorkloadCompositePodGroupAllDisruptionMode{}},
+								DisruptionMode: &schedulingv1.WorkloadCompositePodGroupDisruptionMode{All: &schedulingv1.WorkloadCompositePodGroupAllDisruptionMode{}},
 							},
 						},
 					},
@@ -654,10 +654,10 @@ func TestPodGroupTemplatesThroughBuildWorkload(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
 				Spec: jobset.JobSetSpec{
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingConstraints: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-							Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
+						SchedulingConstraints: &schedulingv1.WorkloadCompositePodGroupSchedulingConstraints{
+							Topology: []schedulingv1.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
 						},
-						DisruptionMode: &schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode{All: &schedulingv1alpha3.WorkloadCompositePodGroupAllDisruptionMode{}},
+						DisruptionMode: &schedulingv1.WorkloadCompositePodGroupDisruptionMode{All: &schedulingv1.WorkloadCompositePodGroupAllDisruptionMode{}},
 					},
 					ReplicatedJobs: []jobset.ReplicatedJob{{Name: "workers", Replicas: 2, Template: batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Parallelism: ptr.To[int32](4)}}}},
 				},
@@ -673,14 +673,14 @@ func TestPodGroupTemplatesThroughBuildWorkload(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
 				Spec: jobset.JobSetSpec{
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingConstraints: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-							Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
+						SchedulingConstraints: &schedulingv1.WorkloadCompositePodGroupSchedulingConstraints{
+							Topology: []schedulingv1.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
 						},
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 							{
 								TargetReplicatedJobs: []string{"workers"},
-								SchedulingConstraints: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-									Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "topology.kubernetes.io/rack"}},
+								SchedulingConstraints: &schedulingv1.WorkloadCompositePodGroupSchedulingConstraints{
+									Topology: []schedulingv1.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/rack"}},
 								},
 							},
 						},
@@ -917,14 +917,14 @@ func TestBuildWorkloadWithJobScheduling(t *testing.T) {
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 					{
 						TargetReplicatedJobs: []string{"launcher"},
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 						},
 					},
 					{
 						TargetReplicatedJobs: []string{"worker"},
 						Job: &jobset.JobScheduling{
-							DisruptionMode: &schedulingv1alpha3.WorkloadPodGroupDisruptionMode{All: &schedulingv1alpha3.WorkloadPodGroupAllDisruptionMode{}},
+							DisruptionMode: &schedulingv1.WorkloadPodGroupDisruptionMode{All: &schedulingv1.WorkloadPodGroupAllDisruptionMode{}},
 						},
 					},
 				},
@@ -982,8 +982,8 @@ func TestBuildWorkloadJobSchedulingIgnoresGlobalGangMinCount(t *testing.T) {
 				// Simulates the webhook's defaultSchedulingGangMinCounts: an
 				// explicit composite Gang policy sized to the JobSet's total pod
 				// count (launcher: 1*1=1, worker: 2*2=4, total=5).
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](5)},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](5)},
 				},
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 					{
@@ -1099,8 +1099,8 @@ func TestTopLevelBasicBuildsSingleTemplate(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "basic-js", Namespace: "default"},
 		Spec: jobset.JobSetSpec{
 			Scheduling: &jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 				},
 			},
 			ReplicatedJobs: []jobset.ReplicatedJob{
@@ -1131,24 +1131,24 @@ func TestUseTopLevelGang(t *testing.T) {
 		},
 		"explicit gang policy with no leaf overrides": {
 			scheduling: &jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](10)},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](10)},
 				},
 			},
 			want: true,
 		},
 		"explicit basic policy at top level": {
 			scheduling: &jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Basic: &schedulingv1.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 				},
 			},
 			want: true,
 		},
 		"gang policy with leaf overrides": {
 			scheduling: &jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+				SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{},
 				},
 				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 					{TargetReplicatedJobs: []string{"workers"}},
@@ -1198,8 +1198,8 @@ func TestTotalMinCount(t *testing.T) {
 			js: &jobset.JobSet{
 				Spec: jobset.JobSetSpec{
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](10)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](10)},
 						},
 					},
 					ReplicatedJobs: []jobset.ReplicatedJob{
@@ -1461,8 +1461,8 @@ func TestBuildWorkloadWithSequencedStartup(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					Scheduling: &jobset.JobSetScheduling{
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
-							{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
-							{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+							{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+							{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 						},
 					},
 					ReplicatedJobs: []jobset.ReplicatedJob{
@@ -1489,8 +1489,8 @@ func TestBuildWorkloadWithSequencedStartup(t *testing.T) {
 					},
 					Scheduling: &jobset.JobSetScheduling{
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
-							{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
-							{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+							{TargetReplicatedJobs: []string{"driver"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+							{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 						},
 					},
 					ReplicatedJobs: []jobset.ReplicatedJob{
@@ -1576,8 +1576,8 @@ func TestBuildTopLevelGangThroughBuildWorkload(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "custom-js"},
 				Spec: jobset.JobSetSpec{
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](5)},
+						SchedulingPolicy: &schedulingv1.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](5)},
 						},
 					},
 					ReplicatedJobs: []jobset.ReplicatedJob{
@@ -1593,10 +1593,10 @@ func TestBuildTopLevelGangThroughBuildWorkload(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "constrained-js"},
 				Spec: jobset.JobSetSpec{
 					Scheduling: &jobset.JobSetScheduling{
-						SchedulingConstraints: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
-							Topology: []schedulingv1alpha3.TopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
+						SchedulingConstraints: &schedulingv1.WorkloadCompositePodGroupSchedulingConstraints{
+							Topology: []schedulingv1.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
 						},
-						DisruptionMode: &schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode{All: &schedulingv1alpha3.WorkloadCompositePodGroupAllDisruptionMode{}},
+						DisruptionMode: &schedulingv1.WorkloadCompositePodGroupDisruptionMode{All: &schedulingv1.WorkloadCompositePodGroupAllDisruptionMode{}},
 					},
 					ReplicatedJobs: []jobset.ReplicatedJob{
 						{Name: "workers", Replicas: 2, Template: batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Parallelism: ptr.To[int32](3)}}},

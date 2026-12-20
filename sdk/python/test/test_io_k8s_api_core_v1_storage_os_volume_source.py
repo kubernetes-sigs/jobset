@@ -44,6 +44,7 @@ class TestIoK8sApiCoreV1StorageOSVolumeSource(unittest.TestCase):
             )
         else:
             return IoK8sApiCoreV1StorageOSVolumeSource(
+                volume_name = '',
         )
         """
 

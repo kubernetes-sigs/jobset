@@ -26,8 +26,8 @@ class IoK8sApiCoreV1HostAlias(BaseModel):
     """
     HostAlias holds the mapping between IP and hostnames that will be injected as an entry in the pod's hosts file.
     """ # noqa: E501
-    hostnames: Optional[List[StrictStr]] = Field(default=None, description="Hostnames for the above IP address.")
-    ip: StrictStr = Field(description="IP address of the host file entry.")
+    hostnames: Optional[List[StrictStr]] = Field(default=None, description="hostnames for the above IP address.")
+    ip: StrictStr = Field(description="ip address of the host file entry.")
     __properties: ClassVar[List[str]] = ["hostnames", "ip"]
 
     model_config = ConfigDict(

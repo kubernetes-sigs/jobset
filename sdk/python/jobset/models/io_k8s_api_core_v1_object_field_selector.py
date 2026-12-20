@@ -26,8 +26,8 @@ class IoK8sApiCoreV1ObjectFieldSelector(BaseModel):
     """
     ObjectFieldSelector selects an APIVersioned field of an object.
     """ # noqa: E501
-    api_version: Optional[StrictStr] = Field(default=None, description="Version of the schema the FieldPath is written in terms of, defaults to \"v1\".", alias="apiVersion")
-    field_path: StrictStr = Field(description="Path of the field to select in the specified API version.", alias="fieldPath")
+    api_version: Optional[StrictStr] = Field(default=None, description="apiVersion is the version of the schema the FieldPath is written in terms of, defaults to \"v1\".", alias="apiVersion")
+    field_path: StrictStr = Field(description="fieldPath is the path of the field to select in the specified API version.", alias="fieldPath")
     __properties: ClassVar[List[str]] = ["apiVersion", "fieldPath"]
 
     model_config = ConfigDict(

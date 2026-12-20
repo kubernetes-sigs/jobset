@@ -17,7 +17,7 @@ package v1alpha2
 import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	schedulingv1alpha3 "k8s.io/api/scheduling/v1alpha3"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -650,17 +650,17 @@ type JobSetScheduling struct {
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="has(self.basic) != has(self.gang)",message="exactly one of basic or gang must be set"
 	// +kubebuilder:validation:XValidation:rule="!has(self.gang) || !has(self.gang.minGroupCount)",message="minGroupCount is not supported until composite PodGroups are implemented"
-	SchedulingPolicy *schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
+	SchedulingPolicy *schedulingv1.WorkloadCompositePodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
 
 	// schedulingConstraints defines composite-level topology constraints for the entire JobSet.
 	// Mutually exclusive with replicatedJobs: see the type-level comment.
 	// +optional
-	SchedulingConstraints *schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
+	SchedulingConstraints *schedulingv1.WorkloadCompositePodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
 
 	// disruptionMode defines how the entire composite group can be disrupted.
 	// Mutually exclusive with replicatedJobs: see the type-level comment.
 	// +optional
-	DisruptionMode *schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode `json:"disruptionMode,omitempty"`
+	DisruptionMode *schedulingv1.WorkloadCompositePodGroupDisruptionMode `json:"disruptionMode,omitempty"`
 
 	// replicatedJobs specifies per-ReplicatedJob composite-level scheduling overrides.
 	// Each entry targets one or more named ReplicatedJobs. Mutually exclusive with the
@@ -698,16 +698,16 @@ type ReplicatedJobScheduling struct {
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="has(self.basic) != has(self.gang)",message="exactly one of basic or gang must be set"
 	// +kubebuilder:validation:XValidation:rule="!has(self.gang) || !has(self.gang.minGroupCount)",message="minGroupCount is not supported until composite PodGroups are implemented"
-	SchedulingPolicy *schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
+	SchedulingPolicy *schedulingv1.WorkloadCompositePodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
 
 	// schedulingConstraints defines composite-level topology constraints for the targeted
 	// ReplicatedJobs' pods.
 	// +optional
-	SchedulingConstraints *schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
+	SchedulingConstraints *schedulingv1.WorkloadCompositePodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
 
 	// disruptionMode defines how pods within the targeted ReplicatedJobs can be disrupted.
 	// +optional
-	DisruptionMode *schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode `json:"disruptionMode,omitempty"`
+	DisruptionMode *schedulingv1.WorkloadCompositePodGroupDisruptionMode `json:"disruptionMode,omitempty"`
 
 	// job defines job-level (replica-level) scheduling configuration,
 	// where each replica of the targeted ReplicatedJobs forms its own independent gang
@@ -733,22 +733,22 @@ type JobScheduling struct {
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="has(self.basic) != has(self.gang)",message="exactly one of basic or gang must be set"
 	// +kubebuilder:validation:XValidation:rule="!has(self.gang) || !has(self.gang.minCount) || self.gang.minCount >= 1",message="minCount must be a positive integer"
-	SchedulingPolicy *schedulingv1alpha3.WorkloadPodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
+	SchedulingPolicy *schedulingv1.WorkloadPodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`
 
 	// schedulingConstraints defines topology constraints applied to each replica of
 	// the targeted ReplicatedJobs.
 	// +optional
-	SchedulingConstraints *schedulingv1alpha3.WorkloadPodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
+	SchedulingConstraints *schedulingv1.WorkloadPodGroupSchedulingConstraints `json:"schedulingConstraints,omitempty"`
 
 	// disruptionMode defines how pods within a single replica can be disrupted.
 	// +optional
-	DisruptionMode *schedulingv1alpha3.WorkloadPodGroupDisruptionMode `json:"disruptionMode,omitempty"`
+	DisruptionMode *schedulingv1.WorkloadPodGroupDisruptionMode `json:"disruptionMode,omitempty"`
 
 	// resourceClaims defines claims shared by all pods in each Job's PodGroup.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=4
-	ResourceClaims []schedulingv1alpha3.WorkloadPodGroupResourceClaim `json:"resourceClaims,omitempty"`
+	ResourceClaims []schedulingv1.WorkloadPodGroupResourceClaim `json:"resourceClaims,omitempty"`
 }
 
 // volumeClaimPolicy defines volume claim templates and lifecycle management for shared PVCs.

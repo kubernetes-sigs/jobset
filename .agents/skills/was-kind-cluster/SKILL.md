@@ -50,7 +50,7 @@ If you prefer to run steps individually:
 
 ### 1. Build the Kind node image from a pinned Kubernetes release
 
-The setup uses `kind build node-image` with Kubernetes `v1.37.0` release
+The setup uses `kind build node-image` with Kubernetes `v1.38.0` release
 binaries, which include the required `scheduling.k8s.io` APIs. Existing node
 images are reused.
 

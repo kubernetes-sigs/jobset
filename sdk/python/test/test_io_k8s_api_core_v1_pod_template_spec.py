@@ -147,6 +147,7 @@ class TestIoK8sApiCoreV1PodTemplateSpec(unittest.TestCase):
                                         name = '', 
                                         optional = True, ), )
                                 ], 
+                            host_cgroup_namespace = True, 
                             image = '', 
                             image_pull_policy = '', 
                             lifecycle = jobset.models.io/k8s/api/core/v1/lifecycle.io.k8s.api.core.v1.Lifecycle(
@@ -233,6 +234,8 @@ class TestIoK8sApiCoreV1PodTemplateSpec(unittest.TestCase):
                                     drop = [
                                         ''
                                         ], ), 
+                                cgroup_options = jobset.models.io/k8s/api/core/v1/cgroup_options.io.k8s.api.core.v1.CgroupOptions(
+                                    mount_mode = '', ), 
                                 privileged = True, 
                                 proc_mount = '', 
                                 read_only_root_filesystem = True, 
@@ -246,6 +249,11 @@ class TestIoK8sApiCoreV1PodTemplateSpec(unittest.TestCase):
                                     user = '', ), 
                                 seccomp_profile = jobset.models.io/k8s/api/core/v1/seccomp_profile.io.k8s.api.core.v1.SeccompProfile(
                                     localhost_profile = '', 
+                                    oci = jobset.models.io/k8s/api/core/v1/security_profile_oci.io.k8s.api.core.v1.SecurityProfileOCI(
+                                        base_profile = jobset.models.io/k8s/api/core/v1/security_profile_oci_base.io.k8s.api.core.v1.SecurityProfileOCIBase(
+                                            localhost_profile = '', 
+                                            type = '', ), 
+                                        ref = '', ), 
                                     type = '', ), 
                                 windows_options = jobset.models.io/k8s/api/core/v1/windows_security_context_options.io.k8s.api.core.v1.WindowsSecurityContextOptions(
                                     gmsa_credential_spec = '', 
@@ -294,6 +302,7 @@ class TestIoK8sApiCoreV1PodTemplateSpec(unittest.TestCase):
                     enable_service_links = True, 
                     ephemeral_containers = [
                         jobset.models.io/k8s/api/core/v1/ephemeral_container.io.k8s.api.core.v1.EphemeralContainer(
+                            host_cgroup_namespace = True, 
                             image = '', 
                             image_pull_policy = '', 
                             name = '', 
@@ -330,6 +339,7 @@ class TestIoK8sApiCoreV1PodTemplateSpec(unittest.TestCase):
                         ], 
                     init_containers = [
                         jobset.models.io/k8s/api/core/v1/container.io.k8s.api.core.v1.Container(
+                            host_cgroup_namespace = True, 
                             image = '', 
                             image_pull_policy = '', 
                             name = '', 
@@ -350,6 +360,7 @@ class TestIoK8sApiCoreV1PodTemplateSpec(unittest.TestCase):
                     overhead = {
                         'key' : ''
                         }, 
+                    pod_network = '', 
                     preemption_policy = '', 
                     priority = 56, 
                     priority_class_name = '', 
@@ -653,7 +664,6 @@ class TestIoK8sApiCoreV1PodTemplateSpec(unittest.TestCase):
                                 gateway = '', 
                                 protection_domain = '', 
                                 read_only = True, 
-                                secret_ref = , 
                                 ssl_enabled = True, 
                                 storage_mode = '', 
                                 storage_pool = '', 
