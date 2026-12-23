@@ -1190,7 +1190,60 @@ func TestResumeJob(t *testing.T) {
 		jobSetName        = "test-jobset"
 		replicatedJobName = "replicated-job"
 		ns                = "default"
+		jobName           = "test-jobset-replicated-job-0"
 	)
+
+	// Scheduling directives from a previous admission (e.g. Kueue flavor A) and from the
+	// current admission (flavor B), plus the entries JobSet adds for exclusive placement.
+	flavorASelector := map[string]string{"flavor-a": "true"}
+	flavorBSelector := map[string]string{"flavor-b": "true"}
+	flavorAToleration := corev1.Toleration{Key: "flavor-a", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}
+	flavorBToleration := corev1.Toleration{Key: "flavor-b", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}
+	exclusiveToleration := corev1.Toleration{Key: jobset.NoScheduleTaintKey, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}
+
+	// previouslyAdmittedJob returns a started, suspended Job that still carries the
+	// pod template metadata and scheduling directives of a previous admission.
+	previouslyAdmittedJob := func(jobAnnotations, nodeSelector map[string]string, tolerations []corev1.Toleration) *batchv1.Job {
+		j := testutils.MakeJob(jobName, ns).
+			Suspend(true).
+			JobLabels(map[string]string{jobset.ReplicatedJobNameKey: replicatedJobName}).
+			PodLabels(map[string]string{"flavor": "a", "other.example.com/label": "kept"}).
+			PodAnnotations(map[string]string{"flavor": "a", "other.example.com/annotation": "kept"}).
+			NodeSelector(nodeSelector).
+			Tolerations(tolerations).
+			Obj()
+		j.Annotations = jobAnnotations
+		j.Spec.Template.Spec.SchedulingGates = []corev1.PodSchedulingGate{{Name: "gate-a"}}
+		j.Status.StartTime = &metav1.Time{Time: time.Now()}
+		return j
+	}
+	// flavorBTemplate is the ReplicatedJob pod template after re-admission on flavor B.
+	flavorBTemplate := corev1.PodTemplateSpec{
+		ObjectMeta: metav1.ObjectMeta{
+			Labels:      map[string]string{"flavor": "b"},
+			Annotations: map[string]string{"flavor": "b"},
+		},
+		Spec: corev1.PodSpec{
+			NodeSelector:    flavorBSelector,
+			Tolerations:     []corev1.Toleration{flavorBToleration},
+			SchedulingGates: []corev1.PodSchedulingGate{{Name: "gate-b"}},
+		},
+	}
+	// resumedJob returns the expected Job after resume: pod template metadata is merged
+	// and scheduling directives are exactly the given ones.
+	resumedJob := func(jobAnnotations, nodeSelector map[string]string, tolerations []corev1.Toleration, gates []corev1.PodSchedulingGate) *batchv1.Job {
+		j := testutils.MakeJob(jobName, ns).
+			Suspend(false).
+			JobLabels(map[string]string{jobset.ReplicatedJobNameKey: replicatedJobName}).
+			PodLabels(map[string]string{"flavor": "b", "other.example.com/label": "kept"}).
+			PodAnnotations(map[string]string{"flavor": "b", "other.example.com/annotation": "kept"}).
+			NodeSelector(nodeSelector).
+			Tolerations(tolerations).
+			Obj()
+		j.Annotations = jobAnnotations
+		j.Spec.Template.Spec.SchedulingGates = gates
+		return j
+	}
 
 	tests := []struct {
 		name                     string
@@ -1244,6 +1297,60 @@ func TestResumeJob(t *testing.T) {
 				JobLabels(map[string]string{jobset.ReplicatedJobNameKey: replicatedJobName}).
 				PodAnnotations(map[string]string{"foo": "bar"}).
 				Obj(),
+		},
+		{
+			name: "resume job replaces scheduling directives from a previous admission and keeps unrelated pod metadata",
+			js:   testutils.MakeJobSet(jobSetName, ns).Obj(),
+			job:  previouslyAdmittedJob(nil, flavorASelector, []corev1.Toleration{flavorAToleration}),
+			replicatedJobTemplateMap: map[string]corev1.PodTemplateSpec{
+				replicatedJobName: flavorBTemplate,
+			},
+			want: resumedJob(nil, flavorBSelector, []corev1.Toleration{flavorBToleration}, []corev1.PodSchedulingGate{{Name: "gate-b"}}),
+		},
+		{
+			name: "resume job clears scheduling directives that are no longer in the pod template",
+			js:   testutils.MakeJobSet(jobSetName, ns).Obj(),
+			job:  previouslyAdmittedJob(nil, flavorASelector, []corev1.Toleration{flavorAToleration}),
+			replicatedJobTemplateMap: map[string]corev1.PodTemplateSpec{
+				replicatedJobName: {ObjectMeta: flavorBTemplate.ObjectMeta},
+			},
+			want: resumedJob(nil, nil, nil, nil),
+		},
+		{
+			name: "resume job with exclusive placement keeps the JobSet node selector and toleration exactly once",
+			js:   testutils.MakeJobSet(jobSetName, ns).Obj(),
+			job: previouslyAdmittedJob(
+				map[string]string{jobset.ExclusiveKey: "topology.kubernetes.io/zone", jobset.NodeSelectorStrategyKey: "true"},
+				map[string]string{jobset.NamespacedJobKey: ns + "_" + jobName, "flavor-a": "true"},
+				[]corev1.Toleration{flavorAToleration, exclusiveToleration},
+			),
+			replicatedJobTemplateMap: map[string]corev1.PodTemplateSpec{
+				replicatedJobName: flavorBTemplate,
+			},
+			want: resumedJob(
+				map[string]string{jobset.ExclusiveKey: "topology.kubernetes.io/zone", jobset.NodeSelectorStrategyKey: "true"},
+				map[string]string{jobset.NamespacedJobKey: ns + "_" + jobName, "flavor-b": "true"},
+				[]corev1.Toleration{flavorBToleration, exclusiveToleration},
+				[]corev1.PodSchedulingGate{{Name: "gate-b"}},
+			),
+		},
+		{
+			name: "resume job with only the exclusive-topology annotation does not add the exclusive placement directives",
+			js:   testutils.MakeJobSet(jobSetName, ns).Obj(),
+			job:  previouslyAdmittedJob(map[string]string{jobset.ExclusiveKey: "topology.kubernetes.io/zone"}, flavorASelector, []corev1.Toleration{flavorAToleration}),
+			replicatedJobTemplateMap: map[string]corev1.PodTemplateSpec{
+				replicatedJobName: flavorBTemplate,
+			},
+			want: resumedJob(map[string]string{jobset.ExclusiveKey: "topology.kubernetes.io/zone"}, flavorBSelector, []corev1.Toleration{flavorBToleration}, []corev1.PodSchedulingGate{{Name: "gate-b"}}),
+		},
+		{
+			name: "resume job with only the node-selector-strategy annotation does not add the exclusive placement directives",
+			js:   testutils.MakeJobSet(jobSetName, ns).Obj(),
+			job:  previouslyAdmittedJob(map[string]string{jobset.NodeSelectorStrategyKey: "true"}, flavorASelector, []corev1.Toleration{flavorAToleration}),
+			replicatedJobTemplateMap: map[string]corev1.PodTemplateSpec{
+				replicatedJobName: flavorBTemplate,
+			},
+			want: resumedJob(map[string]string{jobset.NodeSelectorStrategyKey: "true"}, flavorBSelector, []corev1.Toleration{flavorBToleration}, []corev1.PodSchedulingGate{{Name: "gate-b"}}),
 		},
 	}
 
