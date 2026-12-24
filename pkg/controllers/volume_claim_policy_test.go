@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -41,10 +42,22 @@ func TestReconcileVolumeClaimPolicies(t *testing.T) {
 		},
 	}
 
+	singleClaim := func() *jobset.JobSet {
+		return testutils.MakeJobSet(jobSetName, ns).VolumeClaimPolicies([]jobset.VolumeClaimPolicy{{
+			Templates: []corev1.PersistentVolumeClaim{{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-volume"},
+				Spec:       testPVCSpec,
+			}},
+		}}).Obj()
+	}
+	quotaErr := apierrors.NewForbidden(corev1.Resource("persistentvolumeclaims"), "test-volume-test-jobset", errors.New("exceeded quota"))
+
 	tests := []struct {
 		name         string
 		jobSet       *jobset.JobSet
 		existingPVC  *corev1.PersistentVolumeClaim
+		getErr       error
+		createErr    error
 		expectedPVCs []corev1.PersistentVolumeClaim
 		expectErrStr string
 	}{
@@ -185,7 +198,8 @@ func TestReconcileVolumeClaimPolicies(t *testing.T) {
 			},
 		},
 		{
-			name: "PVC already exists and should not be created again",
+			name:      "existing PVC does not need another create when quota is full",
+			createErr: quotaErr,
 			jobSet: testutils.MakeJobSet(jobSetName, ns).
 				VolumeClaimPolicies([]jobset.VolumeClaimPolicy{
 					{
@@ -212,7 +226,25 @@ func TestReconcileVolumeClaimPolicies(t *testing.T) {
 			expectedPVCs: []corev1.PersistentVolumeClaim{},
 		},
 		{
-			name: "PVC creation fails with unexpected error",
+			name:      "PVC created concurrently after lookup",
+			jobSet:    singleClaim(),
+			createErr: apierrors.NewAlreadyExists(corev1.Resource("persistentvolumeclaims"), "test-volume-test-jobset"),
+		},
+		{
+			name:         "missing PVC still reports quota failure",
+			jobSet:       singleClaim(),
+			createErr:    quotaErr,
+			expectErrStr: "exceeded quota",
+		},
+		{
+			name:         "lookup failure does not trigger creation",
+			jobSet:       singleClaim(),
+			getErr:       errors.New("lookup failed"),
+			expectErrStr: "lookup failed",
+		},
+		{
+			name:      "PVC creation fails with unexpected error",
+			createErr: errors.New("unexpected error"),
 			jobSet: testutils.MakeJobSet(jobSetName, ns).
 				VolumeClaimPolicies([]jobset.VolumeClaimPolicy{
 					{
@@ -241,9 +273,15 @@ func TestReconcileVolumeClaimPolicies(t *testing.T) {
 			utilruntime.Must(jobset.AddToScheme(scheme))
 			utilruntime.Must(corev1.AddToScheme(scheme))
 			fakeClientBuilder := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if tc.getErr != nil {
+						return tc.getErr
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
 				Create: func(ctx context.Context, client client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
-					if tc.expectErrStr != "" {
-						return errors.New(tc.expectErrStr)
+					if tc.createErr != nil {
+						return tc.createErr
 					}
 					pvc, ok := obj.(*corev1.PersistentVolumeClaim)
 					if !ok {
@@ -283,6 +321,9 @@ func TestReconcileVolumeClaimPolicies(t *testing.T) {
 				t.Errorf("expected no error, got %v", gotErr)
 			}
 
+			if len(createdPVCs) != len(tc.expectedPVCs) {
+				t.Fatalf("created %d PVCs, want %d", len(createdPVCs), len(tc.expectedPVCs))
+			}
 			for i, expectedPVC := range tc.expectedPVCs {
 				if diff := cmp.Diff(expectedPVC, *createdPVCs[i]); diff != "" {
 					t.Errorf("PVC[%d] mismatch (-want +got):\n%s", i, diff)
