@@ -95,6 +95,12 @@ JobSet labels will have `jobset.x-k8s.io/` prefix. JobSet sets the following lab
 - `jobset.sigs.k8s.io/replicatedjob-replicas`: `.spec.replicatedJobs[*].replicas`
 - `jobset.sigs.k8s.io/job-index`: ordinal index of a job within a `spec.replicatedJobs[*]`
 
+When the alpha `JobSetScopedResourceCache` feature gate is enabled (the default), the
+controller caches only Pods and Jobs that carry `jobset.sigs.k8s.io/jobset-name`. Do not
+remove that label from child Jobs or Pods: the controller can stop seeing the object and
+then loop on `AlreadyExists` while trying to recreate it. Disable the gate to restore
+unfiltered Pod and Job caches if you need a temporary kill switch.
+
 
 ## ReplicatedJob
 

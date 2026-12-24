@@ -85,6 +85,13 @@ const (
 	// the JobSet is resumed. This relies on the Kubernetes `MutablePodResourcesForSuspendedJobs`
 	// feature gate, which was introduced as alpha (disabled by default) in Kubernetes 1.35.
 	MutablePodResourcesForSuspendedJobSets featuregate.Feature = "MutablePodResourcesForSuspendedJobSets"
+
+	// owner: @k82cn
+	//
+	// JobSetScopedResourceCache limits the controller-runtime Pod and Job caches to objects
+	// labeled with jobset.sigs.k8s.io/jobset-name so unrelated workloads do not inflate
+	// controller memory. Disable this gate to restore unfiltered caches.
+	JobSetScopedResourceCache featuregate.Feature = "JobSetScopedResourceCache"
 )
 
 func init() {
@@ -113,6 +120,9 @@ var defaultFeatureGates = map[featuregate.Feature]featuregate.FeatureSpec{
 	JobSetWorkloadAwareSchedulingAPI: {Default: false, PreRelease: featuregate.Alpha},
 
 	MutablePodResourcesForSuspendedJobSets: {Default: false, PreRelease: featuregate.Alpha},
+
+	// Default true so the memory win lands; treat the gate as a kill switch.
+	JobSetScopedResourceCache: {Default: true, PreRelease: featuregate.Alpha},
 }
 
 func SetFeatureGateDuringTest(tb testing.TB, f featuregate.Feature, value bool) {
