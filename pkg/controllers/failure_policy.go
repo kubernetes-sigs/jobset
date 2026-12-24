@@ -429,8 +429,9 @@ func setJobSetFailedCondition(js *jobset.JobSet, reason, msg string, updateStatu
 	setCondition(js, makeFailedConditionOpts(reason, msg), updateStatusOpts)
 	setRestartingConditionFalse(js, constants.RestartingJobSetReasonJobSetFailed, constants.RestartingJobSetReasonJobSetFailedMessage, updateStatusOpts)
 	js.Status.TerminalState = string(jobset.JobSetFailed)
-	// Update the metrics
-	metrics.JobSetFailed(js.Name, js.Namespace)
+	// Update the metrics once the Failed status is persisted.
+	name, namespace := js.Name, js.Namespace
+	enqueueMetric(updateStatusOpts, func() { metrics.JobSetFailed(name, namespace) })
 }
 
 // findJobFailureTimeAndReason is a helper function which extracts the Job failure condition from a Job,
