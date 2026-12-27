@@ -268,6 +268,7 @@ func TestReconcileVolumeClaimPolicies(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var createdPVCs []*corev1.PersistentVolumeClaim
+			createCalls := 0
 			_, ctx := ktesting.NewTestContext(t)
 			scheme := runtime.NewScheme()
 			utilruntime.Must(jobset.AddToScheme(scheme))
@@ -280,6 +281,7 @@ func TestReconcileVolumeClaimPolicies(t *testing.T) {
 					return c.Get(ctx, key, obj, opts...)
 				},
 				Create: func(ctx context.Context, client client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+					createCalls++
 					if tc.createErr != nil {
 						return tc.createErr
 					}
@@ -307,6 +309,10 @@ func TestReconcileVolumeClaimPolicies(t *testing.T) {
 
 			// Execute the function under test
 			gotErr := r.reconcileVolumeClaimPolicies(ctx, tc.jobSet)
+
+			if tc.getErr != nil && createCalls != 0 {
+				t.Errorf("got %d create calls after lookup failure, want 0", createCalls)
+			}
 
 			if tc.expectErrStr != "" {
 				if gotErr == nil {
