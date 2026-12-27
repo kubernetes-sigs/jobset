@@ -3357,6 +3357,43 @@ var _ = ginkgo.Describe("JobSet controller", func() {
 		}),
 	)
 
+	ginkgo.It("preserves an existing PVC and creates the remaining claims and Jobs", func() {
+		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "jobset-ns-"}}
+		gomega.Expect(k8sClient.Create(ctx, ns)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() error { return testutil.DeleteNamespace(ctx, k8sClient, ns) })
+
+		template := corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Name: "existing"},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
+				Resources: corev1.VolumeResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+				},
+			},
+		}
+		missing := template.DeepCopy()
+		missing.Name = "missing"
+		js := testJobSet(ns).VolumeClaimPolicies([]jobset.VolumeClaimPolicy{{
+			Templates: []corev1.PersistentVolumeClaim{template, *missing},
+		}}).Obj()
+
+		existing := template.DeepCopy()
+		existing.Name = controllers.GeneratePVCName(js.Name, template.Name)
+		existing.Namespace = ns.Name
+		gomega.Expect(k8sClient.Create(ctx, existing)).To(gomega.Succeed())
+		gomega.Expect(k8sClient.Create(ctx, js)).To(gomega.Succeed())
+
+		gomega.Eventually(testutil.NumJobs, timeout, interval).
+			WithArguments(ctx, k8sClient, js).Should(gomega.Equal(testutil.NumExpectedJobs(js)))
+		key := types.NamespacedName{Namespace: ns.Name, Name: controllers.GeneratePVCName(js.Name, missing.Name)}
+		gomega.Expect(k8sClient.Get(ctx, key, &corev1.PersistentVolumeClaim{})).To(gomega.Succeed())
+
+		var current corev1.PersistentVolumeClaim
+		gomega.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(existing), &current)).To(gomega.Succeed())
+		gomega.Expect(current.UID).To(gomega.Equal(existing.UID))
+		gomega.Expect(current.ResourceVersion).To(gomega.Equal(existing.ResourceVersion))
+	})
+
 	ginkgo.When("A JobSet is managed by another controller", ginkgo.Ordered, func() {
 		var (
 			ctx context.Context
