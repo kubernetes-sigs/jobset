@@ -34,14 +34,20 @@ import (
 )
 
 // patchCompositeTreeMinCounts updates every leaf PodGroupTemplate gang minCount
-// in the existing composite tree to match desired, returning whether anything
-// changed. A CompositePodGroup's minGroupCount cannot be changed after creation
-// upstream, so it is not patched here: compositeTreeNeedsRecreation treats a
-// minGroupCount change as drift and the Workload and tree are recreated.
+// and every CompositePodGroupTemplate gang minGroupCount in the existing
+// composite tree to match desired, returning whether anything changed. Both are
+// mutable in Kubernetes 1.38 (kubernetes/kubernetes#141023); upstream only
+// forbids adding or removing the gang policy itself. An explicit minGroupCount
+// always equals desired, so in practice only a defaulted one is patched.
 func patchCompositeTreeMinCounts(existing, desired []schedulingv1beta1.CompositePodGroupTemplate) bool {
 	changed := false
 	for i := range existing {
 		e, d := &existing[i], &desired[i]
+		if e.SchedulingPolicy.Gang != nil && d.SchedulingPolicy.Gang != nil &&
+			e.SchedulingPolicy.Gang.MinGroupCount != d.SchedulingPolicy.Gang.MinGroupCount {
+			e.SchedulingPolicy.Gang.MinGroupCount = d.SchedulingPolicy.Gang.MinGroupCount
+			changed = true
+		}
 		for j := range e.PodGroupTemplates {
 			le, ld := &e.PodGroupTemplates[j], &d.PodGroupTemplates[j]
 			if le.SchedulingPolicy.Gang != nil && ld.SchedulingPolicy.Gang != nil &&
@@ -58,10 +64,10 @@ func patchCompositeTreeMinCounts(existing, desired []schedulingv1beta1.Composite
 }
 
 // compositeTreeNeedsRecreation reports whether the existing composite template
-// tree differs from desired in anything other than a leaf gang minCount, the
-// only field the upstream API allows to change in place. Any other difference
-// (shape, names, policies including minGroupCount, constraints, disruption mode)
-// requires deleting and recreating the Workload and its tree.
+// tree differs from desired in anything other than a leaf gang minCount or a
+// composite gang minGroupCount, the fields the upstream API allows to change in
+// place. Any other difference (shape, names, policies, constraints, disruption
+// mode) requires deleting and recreating the Workload and its tree.
 //
 // Like podGroupTemplatesEqualIgnoringMinCount, constraints that the API server
 // dropped because their feature gate is off are not treated as drift.
@@ -93,6 +99,9 @@ func compositeTreeNeedsRecreation(existing, desired []schedulingv1beta1.Composit
 // children, which compositeTreeNeedsRecreation compares separately.
 func compositeNodesEqual(existing, desired *schedulingv1beta1.CompositePodGroupTemplate) bool {
 	e, d := existing.DeepCopy(), desired.DeepCopy()
+	if e.SchedulingPolicy.Gang != nil && d.SchedulingPolicy.Gang != nil {
+		d.SchedulingPolicy.Gang.MinGroupCount = e.SchedulingPolicy.Gang.MinGroupCount
+	}
 	e.PodGroupTemplates, d.PodGroupTemplates = nil, nil
 	e.CompositePodGroupTemplates, d.CompositePodGroupTemplates = nil, nil
 	if e.SchedulingConstraints == nil {
@@ -203,13 +212,23 @@ func (r *JobSetReconciler) ensureCompositePodGroup(ctx context.Context, js *jobs
 	if !metav1.IsControlledBy(existing, js) {
 		return fmt.Errorf("compositePodGroup %s already exists and is not controlled by JobSet %s", klog.KObj(existing), klog.KObj(js))
 	}
-	// A CompositePodGroup's spec cannot be changed in place (minGroupCount is
-	// immutable upstream). Drift is detected on the Workload by
-	// compositeTreeNeedsRecreation, which deletes and recreates the whole tree.
-	// A CompositePodGroup still terminating from such a recreation, or from a
-	// suspend, is left alone; the owned-object watch requeues once it is gone.
+	// Other drift is detected on the Workload by compositeTreeNeedsRecreation,
+	// which deletes and recreates the whole tree. A CompositePodGroup still
+	// terminating from such a recreation, or from a suspend, is left alone; the
+	// owned-object watch requeues once it is gone.
 	if !existing.DeletionTimestamp.IsZero() {
 		log.V(2).Info("CompositePodGroup is terminating, waiting for deletion", "compositePodGroup", klog.KObj(existing))
+		return nil
+	}
+	// A gang minGroupCount is mutable; patch it in place when scaling changed a
+	// defaulted value, the same way as a leaf minCount.
+	if existing.Spec.SchedulingPolicy.Gang != nil && cpg.Spec.SchedulingPolicy.Gang != nil &&
+		existing.Spec.SchedulingPolicy.Gang.MinGroupCount != cpg.Spec.SchedulingPolicy.Gang.MinGroupCount {
+		patched := existing.DeepCopy()
+		patched.Spec.SchedulingPolicy.Gang.MinGroupCount = cpg.Spec.SchedulingPolicy.Gang.MinGroupCount
+		if err := r.Update(ctx, patched); err != nil {
+			return fmt.Errorf("patching CompositePodGroup %s minGroupCount: %w", cpg.Name, err)
+		}
 	}
 	return nil
 }

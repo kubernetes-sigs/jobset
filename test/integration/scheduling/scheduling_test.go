@@ -2082,14 +2082,14 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling gang of gangs integration", f
 		return &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}
 	}
 
-	ginkgo.It("materializes the uniform tree with a fallback group and parent links", func() {
+	ginkgo.It("materializes the uniform tree with an untargeted group and parent links", func() {
 		nsObj := createTestNamespace(ctx, "sched-gog-")
 		defer func() {
 			gomega.Expect(testutil.DeleteNamespace(ctx, k8sClient, nsObj)).To(gomega.Succeed())
 		}()
 
 		// Basic root, a gang entry for "workers", and "leader" untargeted, so it
-		// lands in the fallback group (index 1) under the Basic root.
+		// forms its own group (index 1) under the Basic root.
 		js := makeSchedulingJobSet("gog", nsObj.Name,
 			[]jobset.ReplicatedJob{makeRJob("leader", 1, 1, 1), makeRJob("workers", 2, 2, 2)},
 			&jobset.JobSetScheduling{
@@ -2116,9 +2116,9 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling gang of gangs integration", f
 			g.Expect(workersGroup.Spec.SchedulingPolicy.Gang).NotTo(gomega.BeNil())
 			g.Expect(workersGroup.Spec.SchedulingPolicy.Gang.MinGroupCount).To(gomega.Equal(int32(1)))
 
-			fallback := getCompositePodGroupByTemplate(ctx, g, nsObj.Name, "1-leader-cpg")
-			g.Expect(fallback.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(root.Name)))
-			g.Expect(fallback.Spec.SchedulingPolicy.Basic).NotTo(gomega.BeNil(), "the fallback group inherits the Basic root")
+			leaderGroup := getCompositePodGroupByTemplate(ctx, g, nsObj.Name, "1-leader-cpg")
+			g.Expect(leaderGroup.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(root.Name)))
+			g.Expect(leaderGroup.Spec.SchedulingPolicy.Basic).NotTo(gomega.BeNil(), "an untargeted group inherits the Basic root")
 
 			workersLeaf := getPodGroupByTemplate(ctx, g, nsObj.Name, "0-workers")
 			g.Expect(workersLeaf.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(workersGroup.Name)))
@@ -2126,7 +2126,7 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling gang of gangs integration", f
 			g.Expect(workersLeaf.Spec.SchedulingPolicy.Gang.MinCount).To(gomega.Equal(int32(4)))
 
 			leaderLeaf := getPodGroupByTemplate(ctx, g, nsObj.Name, "1-leader")
-			g.Expect(leaderLeaf.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(fallback.Name)))
+			g.Expect(leaderLeaf.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(leaderGroup.Name)))
 			g.Expect(leaderLeaf.Spec.SchedulingPolicy.Basic).NotTo(gomega.BeNil())
 
 			var cpgList schedulingv1beta1.CompositePodGroupList
@@ -2149,16 +2149,69 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling gang of gangs integration", f
 		}, timeout, interval).Should(gomega.Succeed())
 	})
 
-	ginkgo.It("builds the same tree shape for top-level-only and replicatedJobs-only scheduling", func() {
-		nsObj := createTestNamespace(ctx, "sched-gog-uniform-")
+	ginkgo.It("gives each ReplicatedJob of a multi-target entry its own leaf", func() {
+		nsObj := createTestNamespace(ctx, "sched-gog-multi-")
 		defer func() {
 			gomega.Expect(testutil.DeleteNamespace(ctx, k8sClient, nsObj)).To(gomega.Succeed())
+		}()
+
+		// One entry targets driver and workers. The entry's CompositePodGroup is a
+		// Gang over its two leaves, and each leaf is a Gang over the pods of one
+		// ReplicatedJob.
+		js := makeSchedulingJobSet("gogmulti", nsObj.Name,
+			[]jobset.ReplicatedJob{makeRJob("driver", 1, 1, 1), makeRJob("workers", 2, 2, 2)},
+			&jobset.JobSetScheduling{ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+				{TargetReplicatedJobs: []string{"driver", "workers"}},
+			}})
+		gomega.Expect(k8sClient.Create(ctx, js)).To(gomega.Succeed())
+
+		gomega.Eventually(func(g gomega.Gomega) {
+			root := getCompositePodGroupByTemplate(ctx, g, nsObj.Name, "gogmulti-cpg")
+			g.Expect(root.Spec.SchedulingPolicy.Basic).NotTo(gomega.BeNil(), "a JobSet with only replicatedJobs gets a Basic root")
+
+			group := getCompositePodGroupByTemplate(ctx, g, nsObj.Name, "0-driver-workers-cpg")
+			g.Expect(group.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(root.Name)))
+			g.Expect(group.Spec.SchedulingPolicy.Gang).NotTo(gomega.BeNil())
+			g.Expect(group.Spec.SchedulingPolicy.Gang.MinGroupCount).To(gomega.Equal(int32(2)))
+
+			for tmpl, pods := range map[string]int32{"0-driver": 1, "0-workers": 4} {
+				leaf := getPodGroupByTemplate(ctx, g, nsObj.Name, tmpl)
+				g.Expect(leaf.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(group.Name)))
+				g.Expect(leaf.Spec.SchedulingPolicy.Gang).NotTo(gomega.BeNil())
+				g.Expect(leaf.Spec.SchedulingPolicy.Gang.MinCount).To(gomega.Equal(pods))
+			}
+		}, timeout, interval).Should(gomega.Succeed())
+
+		ginkgo.By("verifying each child Job points at the leaf of its own ReplicatedJob")
+		gomega.Eventually(func(g gomega.Gomega) {
+			var jobs batchv1.JobList
+			g.Expect(k8sClient.List(ctx, &jobs, client.InNamespace(nsObj.Name))).To(gomega.Succeed())
+			g.Expect(jobs.Items).To(gomega.HaveLen(3))
+			for i := range jobs.Items {
+				job := &jobs.Items[i]
+				want := "0-" + job.Labels[jobset.ReplicatedJobNameKey]
+				g.Expect(job.Annotations[controllers.SchedulingGroupTemplateNameKey]).To(gomega.Equal(want))
+				leaf := getPodGroupByTemplate(ctx, g, nsObj.Name, want)
+				g.Expect(job.Spec.Template.Spec.SchedulingGroup).NotTo(gomega.BeNil())
+				g.Expect(job.Spec.Template.Spec.SchedulingGroup.PodGroupName).To(gomega.HaveValue(gomega.Equal(leaf.Name)))
+			}
+		}, timeout, interval).Should(gomega.Succeed())
+	})
+
+	ginkgo.It("builds the same tree shape for top-level-only and replicatedJobs-only scheduling", func() {
+		// Both JobSets compile into templates with the same names, so each gets
+		// its own namespace for the lookups by template name below.
+		nsObj := createTestNamespace(ctx, "sched-gog-uniform-")
+		perRJNs := createTestNamespace(ctx, "sched-gog-uniform-perrj-")
+		defer func() {
+			gomega.Expect(testutil.DeleteNamespace(ctx, k8sClient, nsObj)).To(gomega.Succeed())
+			gomega.Expect(testutil.DeleteNamespace(ctx, k8sClient, perRJNs)).To(gomega.Succeed())
 		}()
 
 		topLevel := makeSchedulingJobSet("toplevel", nsObj.Name,
 			[]jobset.ReplicatedJob{makeRJob("leader", 1, 1, 1), makeRJob("workers", 1, 3, 3)},
 			&jobset.JobSetScheduling{SchedulingPolicy: gang()})
-		perRJ := makeSchedulingJobSet("perrj", nsObj.Name,
+		perRJ := makeSchedulingJobSet("perrj", perRJNs.Name,
 			[]jobset.ReplicatedJob{makeRJob("leader", 1, 1, 1), makeRJob("workers", 1, 3, 3)},
 			&jobset.JobSetScheduling{ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 				{TargetReplicatedJobs: []string{"leader"}},
@@ -2168,20 +2221,26 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling gang of gangs integration", f
 		gomega.Expect(k8sClient.Create(ctx, perRJ)).To(gomega.Succeed())
 
 		gomega.Eventually(func(g gomega.Gomega) {
-			// Top-level only: a Gang root over one fallback group holding every pod.
+			// Top-level only: a Gang root over one group per untargeted ReplicatedJob.
 			root := getCompositePodGroupByTemplate(ctx, g, nsObj.Name, "toplevel-cpg")
 			g.Expect(root.Spec.SchedulingPolicy.Gang).NotTo(gomega.BeNil())
-			group := getCompositePodGroupByTemplate(ctx, g, nsObj.Name, "0-leader-workers-cpg")
-			g.Expect(group.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(root.Name)))
-			leaf := getPodGroupByTemplate(ctx, g, nsObj.Name, "0-leader-workers")
-			g.Expect(leaf.Spec.SchedulingPolicy.Gang).NotTo(gomega.BeNil())
-			g.Expect(leaf.Spec.SchedulingPolicy.Gang.MinCount).To(gomega.Equal(int32(4)))
+			g.Expect(root.Spec.SchedulingPolicy.Gang.MinGroupCount).To(gomega.Equal(int32(2)))
+			for tmpl, pods := range map[string]int32{"0-leader": 1, "1-workers": 3} {
+				group := getCompositePodGroupByTemplate(ctx, g, nsObj.Name, tmpl+"-cpg")
+				g.Expect(group.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(root.Name)))
+				g.Expect(group.Spec.SchedulingPolicy.Gang).NotTo(gomega.BeNil())
+				g.Expect(group.Spec.SchedulingPolicy.Gang.MinGroupCount).To(gomega.Equal(int32(1)))
+				leaf := getPodGroupByTemplate(ctx, g, nsObj.Name, tmpl)
+				g.Expect(leaf.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(group.Name)))
+				g.Expect(leaf.Spec.SchedulingPolicy.Gang).NotTo(gomega.BeNil())
+				g.Expect(leaf.Spec.SchedulingPolicy.Gang.MinCount).To(gomega.Equal(pods))
+			}
 
 			// replicatedJobs only: a Basic root over one group per entry.
-			perRJRoot := getCompositePodGroupByTemplate(ctx, g, nsObj.Name, "perrj-cpg")
+			perRJRoot := getCompositePodGroupByTemplate(ctx, g, perRJNs.Name, "perrj-cpg")
 			g.Expect(perRJRoot.Spec.SchedulingPolicy.Basic).NotTo(gomega.BeNil())
 			for _, tmpl := range []string{"0-leader-cpg", "1-workers-cpg"} {
-				child := getCompositePodGroupByTemplate(ctx, g, nsObj.Name, tmpl)
+				child := getCompositePodGroupByTemplate(ctx, g, perRJNs.Name, tmpl)
 				g.Expect(child.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(perRJRoot.Name)))
 			}
 		}, timeout, interval).Should(gomega.Succeed())

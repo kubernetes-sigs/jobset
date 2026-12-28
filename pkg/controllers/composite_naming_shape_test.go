@@ -103,13 +103,13 @@ func TestCompositeTreeNeedsRecreation(t *testing.T) {
 		existing []schedulingv1beta1.CompositePodGroupTemplate
 		want     bool
 	}{
-		"identical":             {existing: []schedulingv1beta1.CompositePodGroupTemplate{cpg("root", 2, "driver", "workers")}, want: false},
-		"only a leaf minCount":  {existing: leafMinCount(9), want: false},
-		"minGroupCount differs": {existing: []schedulingv1beta1.CompositePodGroupTemplate{cpg("root", 1, "driver", "workers")}, want: true},
-		"different leaf count":  {existing: []schedulingv1beta1.CompositePodGroupTemplate{cpg("root", 2, "driver")}, want: true},
-		"different leaf name":   {existing: []schedulingv1beta1.CompositePodGroupTemplate{cpg("root", 2, "driver", "others")}, want: true},
-		"different node name":   {existing: []schedulingv1beta1.CompositePodGroupTemplate{cpg("other", 2, "driver", "workers")}, want: true},
-		"different node count":  {existing: []schedulingv1beta1.CompositePodGroupTemplate{cpg("root", 2, "driver", "workers"), cpg("extra", 1, "x")}, want: true},
+		"identical":            {existing: []schedulingv1beta1.CompositePodGroupTemplate{cpg("root", 2, "driver", "workers")}, want: false},
+		"only a leaf minCount": {existing: leafMinCount(9), want: false},
+		"only a minGroupCount": {existing: []schedulingv1beta1.CompositePodGroupTemplate{cpg("root", 1, "driver", "workers")}, want: false},
+		"different leaf count": {existing: []schedulingv1beta1.CompositePodGroupTemplate{cpg("root", 2, "driver")}, want: true},
+		"different leaf name":  {existing: []schedulingv1beta1.CompositePodGroupTemplate{cpg("root", 2, "driver", "others")}, want: true},
+		"different node name":  {existing: []schedulingv1beta1.CompositePodGroupTemplate{cpg("other", 2, "driver", "workers")}, want: true},
+		"different node count": {existing: []schedulingv1beta1.CompositePodGroupTemplate{cpg("root", 2, "driver", "workers"), cpg("extra", 1, "x")}, want: true},
 		"nested child added": {existing: func() []schedulingv1beta1.CompositePodGroupTemplate {
 			tr := []schedulingv1beta1.CompositePodGroupTemplate{cpg("root", 2, "driver", "workers")}
 			tr[0].CompositePodGroupTemplates = []schedulingv1beta1.CompositePodGroupTemplate{cpg("c", 1, "x")}

@@ -638,9 +638,10 @@ type Coordinator struct {
 //
 // With JobSetGangOfGangs enabled, every JobSet that sets spec.scheduling compiles
 // into one CompositePodGroup tree: a root CompositePodGroup from the top-level
-// fields, one CompositePodGroup per replicatedJobs entry plus one fallback group
-// for ReplicatedJobs no entry targets, and leaf PodGroups beneath them. The two
-// models may then be combined, and untargeted ReplicatedJobs are allowed.
+// fields, one CompositePodGroup per replicatedJobs entry plus one per
+// ReplicatedJob no entry targets, and beneath them one leaf PodGroup per
+// ReplicatedJob, or per Job when the entry sets job. The two models may then be
+// combined, and untargeted ReplicatedJobs are allowed.
 // Because CEL cannot read feature gates, these gate-aware rules are enforced in
 // the validating webhook (validateScheduling) rather than as type-level CEL rules.
 type JobSetScheduling struct {
@@ -679,7 +680,7 @@ type JobSetScheduling struct {
 	// schedulingConstraints, and disruptionMode fields, and every ReplicatedJob in the
 	// JobSet must be targeted by exactly one entry: see the type-level comment. With
 	// JobSetGangOfGangs enabled, may be combined with the top-level fields, and
-	// untargeted ReplicatedJobs fall back to one shared group under the root.
+	// each untargeted ReplicatedJob forms its own group under the root.
 	// The list is limited to a maximum of 8 entries, since each entry compiles into
 	// at least one PodGroupTemplate and the Workload API allows at most 8 templates.
 	// +optional
@@ -700,7 +701,9 @@ type JobSetScheduling struct {
 type ReplicatedJobScheduling struct {
 	// targetReplicatedJobs is the list of ReplicatedJob names this policy applies to.
 	// When more than one name is listed, the targeted ReplicatedJobs share a single
-	// PodGroup. Every name must be unique across all replicatedJobs entries.
+	// PodGroup, or, with JobSetGangOfGangs enabled, each gets its own PodGroup under
+	// the entry's CompositePodGroup (at most 8 targets then).
+	// Every name must be unique across all replicatedJobs entries.
 	// The list is limited to a maximum of 50 jobs
 	// and the length of each replicatedJobName can not exceed 256 characters.
 	// +required
@@ -713,9 +716,11 @@ type ReplicatedJobScheduling struct {
 	// schedulingPolicy defines the composite-level scheduling policy (basic or gang) for
 	// jobs created by the targeted ReplicatedJobs.
 	// Defaults to Gang when not specified.
-	// gang.minGroupCount requires JobSetGangOfGangs, is only allowed when job is set
-	// (one child per Job replica), and cannot exceed the number of replicas; it is
-	// otherwise rejected by the validating webhook.
+	// gang.minGroupCount requires JobSetGangOfGangs and counts the entry's children:
+	// one per targeted ReplicatedJob, or one per Job replica when job is set. It
+	// cannot exceed that number. When unset, it defaults to the targeted
+	// ReplicatedJobs that no other target of the entry defers through DependsOn or
+	// an InOrder StartupPolicy, or to the replicas when job is set.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="has(self.basic) != has(self.gang)",message="exactly one of basic or gang must be set"
 	SchedulingPolicy *schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy `json:"schedulingPolicy,omitempty"`

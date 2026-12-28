@@ -44,9 +44,10 @@ import (
 //
 // With JobSetGangOfGangs enabled, every JobSet that sets spec.scheduling compiles
 // into one CompositePodGroup tree: a root CompositePodGroup from the top-level
-// fields, one CompositePodGroup per replicatedJobs entry plus one fallback group
-// for ReplicatedJobs no entry targets, and leaf PodGroups beneath them. The two
-// models may then be combined, and untargeted ReplicatedJobs are allowed.
+// fields, one CompositePodGroup per replicatedJobs entry plus one per
+// ReplicatedJob no entry targets, and beneath them one leaf PodGroup per
+// ReplicatedJob, or per Job when the entry sets job. The two models may then be
+// combined, and untargeted ReplicatedJobs are allowed.
 // Because CEL cannot read feature gates, these gate-aware rules are enforced in
 // the validating webhook (validateScheduling) rather than as type-level CEL rules.
 type JobSetSchedulingApplyConfiguration struct {
@@ -78,7 +79,7 @@ type JobSetSchedulingApplyConfiguration struct {
 	// schedulingConstraints, and disruptionMode fields, and every ReplicatedJob in the
 	// JobSet must be targeted by exactly one entry: see the type-level comment. With
 	// JobSetGangOfGangs enabled, may be combined with the top-level fields, and
-	// untargeted ReplicatedJobs fall back to one shared group under the root.
+	// each untargeted ReplicatedJob forms its own group under the root.
 	// The list is limited to a maximum of 8 entries, since each entry compiles into
 	// at least one PodGroupTemplate and the Workload API allows at most 8 templates.
 	ReplicatedJobs []ReplicatedJobSchedulingApplyConfiguration `json:"replicatedJobs,omitempty"`

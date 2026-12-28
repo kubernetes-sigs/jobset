@@ -34,7 +34,7 @@ class JobsetV1alpha2ReplicatedJobScheduling(BaseModel):
     job: Optional[JobsetV1alpha2JobScheduling] = None
     scheduling_constraints: Optional[IoK8sApiSchedulingV1WorkloadCompositePodGroupSchedulingConstraints] = Field(default=None, alias="schedulingConstraints")
     scheduling_policy: Optional[IoK8sApiSchedulingV1WorkloadCompositePodGroupSchedulingPolicy] = Field(default=None, alias="schedulingPolicy")
-    target_replicated_jobs: List[StrictStr] = Field(description="targetReplicatedJobs is the list of ReplicatedJob names this policy applies to. When more than one name is listed, the targeted ReplicatedJobs share a single PodGroup. Every name must be unique across all replicatedJobs entries. The list is limited to a maximum of 50 jobs and the length of each replicatedJobName can not exceed 256 characters.", alias="targetReplicatedJobs")
+    target_replicated_jobs: List[StrictStr] = Field(description="targetReplicatedJobs is the list of ReplicatedJob names this policy applies to. When more than one name is listed, the targeted ReplicatedJobs share a single PodGroup, or, with JobSetGangOfGangs enabled, each gets its own PodGroup under the entry's CompositePodGroup (at most 8 targets then). Every name must be unique across all replicatedJobs entries. The list is limited to a maximum of 50 jobs and the length of each replicatedJobName can not exceed 256 characters.", alias="targetReplicatedJobs")
     __properties: ClassVar[List[str]] = ["disruptionMode", "job", "schedulingConstraints", "schedulingPolicy", "targetReplicatedJobs"]
 
     model_config = ConfigDict(

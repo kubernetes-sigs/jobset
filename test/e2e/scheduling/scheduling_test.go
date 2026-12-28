@@ -1233,12 +1233,12 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling E2E (gang of gangs)", ginkgo.
 		testutil.JobSetCompleted(ctx, k8sClient, js, timeout)
 	})
 
-	ginkgo.It("should put an untargeted ReplicatedJob in the fallback group while another uses DependsOn", func() {
-		// Untargeted ReplicatedJobs form one fallback group under the root, using the
-		// root's policy. This exercises the fallback path combined with DependsOn
+	ginkgo.It("should put an untargeted ReplicatedJob in a group of its own while another uses DependsOn", func() {
+		// Each untargeted ReplicatedJob forms its own group under the root, using
+		// the root's policy. This exercises that path combined with DependsOn
 		// sequencing on the targeted sibling.
 		ns := &corev1.Namespace{
-			ObjectMeta: metav1.ObjectMeta{GenerateName: "e2e-sched-gog-fallback-"},
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "e2e-sched-gog-untargeted-"},
 		}
 		gomega.Expect(k8sClient.Create(ctx, ns)).To(gomega.Succeed())
 		defer func() {
@@ -1246,7 +1246,7 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling E2E (gang of gangs)", ginkgo.
 		}()
 
 		js := &jobset.JobSet{
-			ObjectMeta: metav1.ObjectMeta{Name: "gog-fallback", Namespace: ns.Name},
+			ObjectMeta: metav1.ObjectMeta{Name: "gog-untargeted", Namespace: ns.Name},
 			Spec: jobset.JobSetSpec{
 				SuccessPolicy: &jobset.SuccessPolicy{Operator: jobset.OperatorAll},
 				Network:       &jobset.Network{EnableDNSHostnames: boolPtr(true)},
@@ -1254,8 +1254,8 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling E2E (gang of gangs)", ginkgo.
 					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
 						Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
 					},
-					// Only workers is targeted; driver is untargeted and lands in the
-					// fallback group (index 1) under the Basic root.
+					// Only workers is targeted; driver is untargeted and forms its own
+					// group (index 1) under the Basic root.
 					ReplicatedJobs: []jobset.ReplicatedJobScheduling{
 						{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
 					},
@@ -1270,20 +1270,20 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling E2E (gang of gangs)", ginkgo.
 		ginkgo.By("creating the JobSet with an untargeted driver and a DependsOn worker")
 		gomega.Expect(k8sClient.Create(ctx, js)).To(gomega.Succeed())
 
-		ginkgo.By("verifying the workers group and the fallback driver group sit under the root")
+		ginkgo.By("verifying the workers group and the untargeted driver group sit under the root")
 		gomega.Eventually(func(g gomega.Gomega) {
-			// Root + the workers group + the fallback group for the untargeted driver.
+			// Root + the workers group + the group of the untargeted driver.
 			g.Expect(listCompositePodGroups(g, ns.Name, js.Name)).To(gomega.HaveLen(3))
 			root := getCompositePodGroupByTemplate(g, ns.Name, js.Name+"-cpg")
 			g.Expect(root.Spec.ParentCompositePodGroupName).To(gomega.BeNil())
 
-			fallback := getCompositePodGroupByTemplate(g, ns.Name, "1-driver-cpg")
-			g.Expect(fallback.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(root.Name)))
-			g.Expect(fallback.Spec.SchedulingPolicy.Basic).NotTo(gomega.BeNil(), "the fallback group inherits the Basic root")
+			driverGroup := getCompositePodGroupByTemplate(g, ns.Name, "1-driver-cpg")
+			g.Expect(driverGroup.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(root.Name)))
+			g.Expect(driverGroup.Spec.SchedulingPolicy.Basic).NotTo(gomega.BeNil(), "an untargeted group inherits the Basic root")
 
 			g.Expect(listLeafPodGroups(g, ns.Name, js.Name)).To(gomega.HaveLen(2))
 			driverPG := getPodGroupByTemplate(g, ns.Name, "1-driver")
-			g.Expect(driverPG.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(fallback.Name)))
+			g.Expect(driverPG.Spec.ParentCompositePodGroupName).To(gomega.HaveValue(gomega.Equal(driverGroup.Name)))
 		}, timeout, interval).Should(gomega.Succeed())
 
 		ginkgo.By("verifying the JobSet completes successfully")

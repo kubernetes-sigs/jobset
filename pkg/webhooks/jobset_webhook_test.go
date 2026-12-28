@@ -3942,10 +3942,10 @@ func TestValidateCreate(t *testing.T) {
 					},
 				},
 			},
-			want: errors.Join(fmt.Errorf("spec.scheduling.schedulingPolicy.gang.minGroupCount: Invalid value: 2: cannot exceed the number of ReplicatedJob groups under the root (1)")),
+			want: errors.Join(fmt.Errorf("spec.scheduling.schedulingPolicy.gang.minGroupCount: Invalid value: 2: cannot exceed the number of groups under the root CompositePodGroup (1): one per replicatedJobs entry and one per ReplicatedJob no entry targets")),
 		},
 		{
-			name:                          "gang of gangs: entry minGroupCount rejected without job",
+			name:                          "gang of gangs: entry minGroupCount without job counts targeted ReplicatedJobs",
 			enableWorkloadAwareScheduling: true,
 			enableGangOfGangs:             true,
 			js: &jobset.JobSet{
@@ -3953,16 +3953,38 @@ func TestValidateCreate(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					SuccessPolicy: &jobset.SuccessPolicy{Operator: jobset.OperatorAll},
 					ReplicatedJobs: []jobset.ReplicatedJob{
+						{Name: "driver", GroupName: "default", Replicas: 1, Template: batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Parallelism: ptr.To[int32](1), Template: validPodTemplateSpec}}},
 						{Name: "workers", GroupName: "default", Replicas: 2, Template: batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Parallelism: ptr.To[int32](1), Template: validPodTemplateSpec}}},
 					},
 					Scheduling: &jobset.JobSetScheduling{
 						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
-							{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)}}},
+							{TargetReplicatedJobs: []string{"driver", "workers"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](1)}}},
 						},
 					},
 				},
 			},
-			want: errors.Join(fmt.Errorf("spec.scheduling.replicatedJobs[0].schedulingPolicy.gang.minGroupCount: Forbidden: is only supported on an entry that sets job")),
+			want: nil,
+		},
+		{
+			name:                          "gang of gangs: entry minGroupCount without job cannot exceed targeted ReplicatedJobs",
+			enableWorkloadAwareScheduling: true,
+			enableGangOfGangs:             true,
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					SuccessPolicy: &jobset.SuccessPolicy{Operator: jobset.OperatorAll},
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{Name: "driver", GroupName: "default", Replicas: 1, Template: batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Parallelism: ptr.To[int32](1), Template: validPodTemplateSpec}}},
+						{Name: "workers", GroupName: "default", Replicas: 2, Template: batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Parallelism: ptr.To[int32](1), Template: validPodTemplateSpec}}},
+					},
+					Scheduling: &jobset.JobSetScheduling{
+						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+							{TargetReplicatedJobs: []string{"driver", "workers"}, SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: ptr.To[int32](3)}}},
+						},
+					},
+				},
+			},
+			want: errors.Join(fmt.Errorf("spec.scheduling.replicatedJobs[0].schedulingPolicy.gang.minGroupCount: Invalid value: 3: cannot exceed the number of targeted ReplicatedJobs (2), one leaf PodGroup each")),
 		},
 		{
 			name:                          "gang of gangs: entry minGroupCount with job cannot exceed replicas",
@@ -4357,7 +4379,7 @@ func TestValidateCreate(t *testing.T) {
 					},
 				},
 			},
-			want: errors.Join(fmt.Errorf("spec.scheduling.replicatedJobs[0].targetReplicatedJobs[1]: Invalid value: \"workers\": priorityClassName \"low-priority\" must match \"high-priority\" of the other ReplicatedJobs sharing this PodGroup")),
+			want: errors.Join(fmt.Errorf("spec.replicatedJobs[1].template.spec.template.spec.priorityClassName: Invalid value: \"low-priority\": must match \"high-priority\": every ReplicatedJob of a JobSet with spec.scheduling compiles into one Workload, whose templates must share one priorityClassName")),
 		},
 		{
 			name:                          "scheduling both basic and gang set",
@@ -4426,7 +4448,7 @@ func TestValidateCreate(t *testing.T) {
 					},
 				},
 			},
-			want: errors.Join(fmt.Errorf("spec.replicatedJobs[1].template.spec.template.spec.priorityClassName: Invalid value: \"low-priority\": must match \"high-priority\" when top-level gang scheduling is used")),
+			want: errors.Join(fmt.Errorf("spec.replicatedJobs[1].template.spec.template.spec.priorityClassName: Invalid value: \"low-priority\": must match \"high-priority\": every ReplicatedJob of a JobSet with spec.scheduling compiles into one Workload, whose templates must share one priorityClassName")),
 		},
 		{
 			name:                          "scheduling rejected when replicatedJob template sets schedulingGroup directly",
@@ -7313,7 +7335,7 @@ func TestValidateUpdateCoordinatorErrorReportedOnce(t *testing.T) {
 
 // topLevelGangJobSet returns a JobSet with two Indexed ReplicatedJobs of 20000
 // replicas each, gang scheduled as a single top-level PodGroup.
-func topLevelGangJobSet(parallelism int32, minGroupCount *int32) *jobset.JobSet {
+func topLevelGangJobSet(parallelism int32) *jobset.JobSet {
 	rJob := func(name string) jobset.ReplicatedJob {
 		return jobset.ReplicatedJob{
 			Name:     name,
@@ -7333,7 +7355,7 @@ func topLevelGangJobSet(parallelism int32, minGroupCount *int32) *jobset.JobSet 
 			ReplicatedJobs: []jobset.ReplicatedJob{rJob("rjob-a"), rJob("rjob-b")},
 			Scheduling: &jobset.JobSetScheduling{
 				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: minGroupCount},
+					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
 				},
 			},
 		},
@@ -7355,28 +7377,34 @@ func TestValidateUpdateTopLevelGangPodCount(t *testing.T) {
 	}{
 		{
 			name:          "scaling up over the limit is rejected",
-			oldJs:         topLevelGangJobSet(2, nil),
-			js:            topLevelGangJobSet(60000, nil),
+			oldJs:         topLevelGangJobSet(2),
+			js:            topLevelGangJobSet(60000),
 			wantPodCounts: 1,
 		},
 		{
 			name:  "scaling down a JobSet that is already over the limit is allowed",
-			oldJs: topLevelGangJobSet(60000, nil),
-			js:    topLevelGangJobSet(59000, nil),
+			oldJs: topLevelGangJobSet(60000),
+			js:    topLevelGangJobSet(59000),
 		},
 		{
 			name:  "suspending a JobSet that is already over the limit is allowed",
-			oldJs: topLevelGangJobSet(60000, nil),
+			oldJs: topLevelGangJobSet(60000),
 			js: func() *jobset.JobSet {
-				js := topLevelGangJobSet(60000, nil)
+				js := topLevelGangJobSet(60000)
 				js.Spec.Suspend = ptr.To(true)
 				return js
 			}(),
 		},
 		{
-			name:          "scaling up while replacing scheduling on a suspended JobSet is reported once",
-			oldJs:         suspend(topLevelGangJobSet(2, nil)),
-			js:            suspend(topLevelGangJobSet(60000, ptr.To[int32](2))),
+			name:  "scaling up while replacing scheduling on a suspended JobSet is reported once",
+			oldJs: suspend(topLevelGangJobSet(2)),
+			js: func() *jobset.JobSet {
+				js := suspend(topLevelGangJobSet(60000))
+				js.Spec.Scheduling.SchedulingConstraints = &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingConstraints{
+					Topology: []schedulingv1alpha3.WorkloadTopologyConstraint{{Key: "topology.kubernetes.io/zone"}},
+				}
+				return js
+			}(),
 			wantPodCounts: 1,
 		},
 	}

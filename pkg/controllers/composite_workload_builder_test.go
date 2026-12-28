@@ -103,7 +103,8 @@ func itoa(i int32) string {
 
 // TestBuildCompositeWorkloadUniformTree covers the uniform tree of KEP-969: the
 // same root -> group -> leaf shape whatever levels are configured, the root
-// default policy, policy placement, the fallback group, and index-prefix names.
+// default policy, policy placement, one leaf per ReplicatedJob, the entry quorum
+// default, one group per untargeted ReplicatedJob, and index-prefix names.
 func TestBuildCompositeWorkloadUniformTree(t *testing.T) {
 	ready := func(name string) jobset.DependsOn {
 		return jobset.DependsOn{Name: name, Status: jobset.DependencyReady}
@@ -119,13 +120,14 @@ func TestBuildCompositeWorkloadUniformTree(t *testing.T) {
 		js   *jobset.JobSet
 		want treeNode
 	}{
-		"top-level only: Gang root over one fallback group of every ReplicatedJob": {
+		"top-level only: Gang root over one group per untargeted ReplicatedJob": {
 			js: compositeJobSet(
 				[]jobset.ReplicatedJob{rjob("leader", 1, 1), rjob("workers", 2, 4)},
 				&jobset.JobSetScheduling{SchedulingPolicy: compositeGang()},
 			),
-			want: treeNode{Name: "js-cpg", Policy: "gang/1", Children: []treeNode{
-				{Name: "0-leader-workers-cpg", Policy: "gang/1", Leaves: []treeNode{{Name: "0-leader-workers", Policy: "gang/9"}}},
+			want: treeNode{Name: "js-cpg", Policy: "gang/2", Children: []treeNode{
+				{Name: "0-leader-cpg", Policy: "gang/1", Leaves: []treeNode{{Name: "0-leader", Policy: "gang/1"}}},
+				{Name: "1-workers-cpg", Policy: "gang/1", Leaves: []treeNode{{Name: "1-workers", Policy: "gang/8"}}},
 			}},
 		},
 		"empty scheduling block keeps the Alpha top-level gang": {
@@ -150,7 +152,7 @@ func TestBuildCompositeWorkloadUniformTree(t *testing.T) {
 				{Name: "1-workers-cpg", Policy: "gang/1", Leaves: []treeNode{{Name: "1-workers", Policy: "gang/8"}}},
 			}},
 		},
-		"replicatedJobs only with an untargeted ReplicatedJob: Basic fallback group": {
+		"replicatedJobs only with an untargeted ReplicatedJob: Basic group of its own": {
 			js: compositeJobSet(
 				[]jobset.ReplicatedJob{rjob("sidecar", 1, 1), rjob("workers", 1, 2)},
 				&jobset.JobSetScheduling{ReplicatedJobs: []jobset.ReplicatedJobScheduling{
@@ -213,7 +215,7 @@ func TestBuildCompositeWorkloadUniformTree(t *testing.T) {
 				{Name: "1-b-cpg", Policy: "gang/1", Leaves: []treeNode{{Name: "1-b", Policy: "gang/1"}}},
 			}},
 		},
-		"shared gang excludes the DependsOn-deferred member from minCount": {
+		"entry quorum excludes the DependsOn-deferred member": {
 			js: compositeJobSet(
 				[]jobset.ReplicatedJob{
 					func() jobset.ReplicatedJob {
@@ -231,7 +233,108 @@ func TestBuildCompositeWorkloadUniformTree(t *testing.T) {
 				},
 			),
 			want: treeNode{Name: "js-cpg", Policy: "basic", Children: []treeNode{
-				{Name: "0-launcher-node-cpg", Policy: "gang/1", Leaves: []treeNode{{Name: "0-launcher-node", Policy: "gang/49"}}},
+				{Name: "0-launcher-node-cpg", Policy: "gang/1", Leaves: []treeNode{
+					{Name: "0-launcher", Policy: "gang/1"},
+					{Name: "0-node", Policy: "gang/49"},
+				}},
+			}},
+		},
+		"entry quorum excludes members deferred by InOrder": {
+			js: func() *jobset.JobSet {
+				js := compositeJobSet(
+					[]jobset.ReplicatedJob{rjob("a", 1, 1), rjob("b", 1, 2), rjob("c", 1, 3)},
+					&jobset.JobSetScheduling{
+						SchedulingPolicy: compositeBasic(),
+						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+							{TargetReplicatedJobs: []string{"a", "c"}},
+							{TargetReplicatedJobs: []string{"b"}},
+						},
+					},
+				)
+				js.Spec.StartupPolicy = &jobset.StartupPolicy{StartupPolicyOrder: jobset.InOrder}
+				return js
+			}(),
+			want: treeNode{Name: "js-cpg", Policy: "basic", Children: []treeNode{
+				{Name: "0-a-c-cpg", Policy: "gang/1", Leaves: []treeNode{
+					{Name: "0-a", Policy: "gang/1"},
+					{Name: "0-c", Policy: "gang/3"},
+				}},
+				{Name: "1-b-cpg", Policy: "gang/1", Leaves: []treeNode{{Name: "1-b", Policy: "gang/2"}}},
+			}},
+		},
+		"entry quorum follows a transitive dependency": {
+			js: compositeJobSet(
+				[]jobset.ReplicatedJob{
+					rjob("a", 1, 1),
+					func() jobset.ReplicatedJob {
+						r := rjob("b", 1, 1)
+						r.DependsOn = []jobset.DependsOn{ready("a")}
+						return r
+					}(),
+					func() jobset.ReplicatedJob {
+						r := rjob("c", 1, 1)
+						r.DependsOn = []jobset.DependsOn{ready("b")}
+						return r
+					}(),
+				},
+				&jobset.JobSetScheduling{
+					SchedulingPolicy: compositeBasic(),
+					ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+						{TargetReplicatedJobs: []string{"a", "c"}},
+						{TargetReplicatedJobs: []string{"b"}},
+					},
+				},
+			),
+			want: treeNode{Name: "js-cpg", Policy: "basic", Children: []treeNode{
+				{Name: "0-a-c-cpg", Policy: "gang/1", Leaves: []treeNode{
+					{Name: "0-a", Policy: "gang/1"},
+					{Name: "0-c", Policy: "gang/1"},
+				}},
+				{Name: "1-b-cpg", Policy: "gang/1", Leaves: []treeNode{{Name: "1-b", Policy: "gang/1"}}},
+			}},
+		},
+		"Gang entry: one Gang leaf per targeted ReplicatedJob": {
+			js: compositeJobSet(
+				[]jobset.ReplicatedJob{rjob("driver", 1, 1), rjob("workers", 2, 4)},
+				&jobset.JobSetScheduling{ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+					{TargetReplicatedJobs: []string{"driver", "workers"}},
+				}},
+			),
+			want: treeNode{Name: "js-cpg", Policy: "basic", Children: []treeNode{
+				{Name: "0-driver-workers-cpg", Policy: "gang/2", Leaves: []treeNode{
+					{Name: "0-driver", Policy: "gang/1"},
+					{Name: "0-workers", Policy: "gang/8"},
+				}},
+			}},
+		},
+		"Basic entry: one Basic leaf per targeted ReplicatedJob": {
+			js: compositeJobSet(
+				[]jobset.ReplicatedJob{rjob("driver", 1, 1), rjob("workers", 2, 4)},
+				&jobset.JobSetScheduling{ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+					{TargetReplicatedJobs: []string{"driver", "workers"}, SchedulingPolicy: compositeBasic()},
+				}},
+			),
+			want: treeNode{Name: "js-cpg", Policy: "basic", Children: []treeNode{
+				{Name: "0-driver-workers-cpg", Policy: "basic", Leaves: []treeNode{
+					{Name: "0-driver", Policy: "basic"},
+					{Name: "0-workers", Policy: "basic"},
+				}},
+			}},
+		},
+		"untargeted ReplicatedJobs take the indexes after the entries in spec order": {
+			js: compositeJobSet(
+				[]jobset.ReplicatedJob{rjob("sidecar", 1, 1), rjob("workers", 1, 2), rjob("ps", 1, 1)},
+				&jobset.JobSetScheduling{
+					SchedulingPolicy: compositeGang(),
+					ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+						{TargetReplicatedJobs: []string{"workers"}},
+					},
+				},
+			),
+			want: treeNode{Name: "js-cpg", Policy: "gang/3", Children: []treeNode{
+				{Name: "0-workers-cpg", Policy: "gang/1", Leaves: []treeNode{{Name: "0-workers", Policy: "gang/2"}}},
+				{Name: "1-sidecar-cpg", Policy: "gang/1", Leaves: []treeNode{{Name: "1-sidecar", Policy: "gang/1"}}},
+				{Name: "2-ps-cpg", Policy: "gang/1", Leaves: []treeNode{{Name: "2-ps", Policy: "gang/1"}}},
 			}},
 		},
 		"index prefix keeps [a, b] and [a-b] distinct": {
@@ -243,7 +346,10 @@ func TestBuildCompositeWorkloadUniformTree(t *testing.T) {
 				}},
 			),
 			want: treeNode{Name: "js-cpg", Policy: "basic", Children: []treeNode{
-				{Name: "0-a-b-cpg", Policy: "gang/1", Leaves: []treeNode{{Name: "0-a-b", Policy: "gang/2"}}},
+				{Name: "0-a-b-cpg", Policy: "gang/2", Leaves: []treeNode{
+					{Name: "0-a", Policy: "gang/1"},
+					{Name: "0-b", Policy: "gang/1"},
+				}},
 				{Name: "1-a-b-cpg", Policy: "gang/1", Leaves: []treeNode{{Name: "1-a-b", Policy: "gang/1"}}},
 			}},
 		},
@@ -262,7 +368,8 @@ func TestBuildCompositeWorkloadUniformTree(t *testing.T) {
 
 // TestCompositeEntryDisruptionModeOnGroup verifies that an entry's
 // disruptionMode configures its group CompositePodGroup (the per-group
-// disruption use case), not the shared leaf beneath it.
+// disruption use case), and that All is copied down to the leaves beneath it,
+// since upstream requires every descendant of an All node to be All.
 func TestCompositeEntryDisruptionModeOnGroup(t *testing.T) {
 	js := compositeJobSet(
 		[]jobset.ReplicatedJob{rjob("leader", 1, 1), rjob("worker", 1, 4)},
@@ -284,15 +391,102 @@ func TestCompositeEntryDisruptionModeOnGroup(t *testing.T) {
 	if assert.NotNil(t, groups[1].DisruptionMode, "worker group disruptionMode") {
 		assert.NotNil(t, groups[1].DisruptionMode.All, "worker group disruptionMode should be All")
 	}
-	for _, g := range groups {
-		assert.Nil(t, g.PodGroupTemplates[0].DisruptionMode, "leaf %s disruptionMode should be unset (it belongs to the group)", g.PodGroupTemplates[0].Name)
+	assert.Nil(t, groups[0].PodGroupTemplates[0].DisruptionMode, "leaf under a Single group should leave disruptionMode unset")
+	if assert.NotNil(t, groups[1].PodGroupTemplates[0].DisruptionMode, "leaf under an All group") {
+		assert.NotNil(t, groups[1].PodGroupTemplates[0].DisruptionMode.All, "leaf under an All group should inherit All")
 	}
 }
 
+// TestCompositeRootAllDisruptionPropagates verifies that an All root copies All
+// to every descendant that leaves disruptionMode unset, and that an explicit
+// Single below it is still rejected.
+func TestCompositeRootAllDisruptionPropagates(t *testing.T) {
+	all := &schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode{All: &schedulingv1alpha3.WorkloadCompositePodGroupAllDisruptionMode{}}
+	js := compositeJobSet(
+		[]jobset.ReplicatedJob{rjob("leader", 1, 1), rjob("workers", 2, 2), rjob("sidecar", 1, 1)},
+		&jobset.JobSetScheduling{
+			SchedulingPolicy: compositeGang(),
+			DisruptionMode:   all,
+			ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+				{TargetReplicatedJobs: []string{"leader"}},
+				{TargetReplicatedJobs: []string{"workers"}, Job: jobGang()},
+			},
+		},
+	)
+	require.Empty(t, validateCompositeWorkload(context.Background(), js, schedulingRootPath))
+	wl, err := buildCompositeWorkload(js)
+	require.NoError(t, err)
+
+	var walk func(c schedulingv1beta1.CompositePodGroupTemplate)
+	walk = func(c schedulingv1beta1.CompositePodGroupTemplate) {
+		if assert.NotNil(t, c.DisruptionMode, "composite %s", c.Name) {
+			assert.NotNil(t, c.DisruptionMode.All, "composite %s should be All", c.Name)
+		}
+		for _, l := range c.PodGroupTemplates {
+			if assert.NotNil(t, l.DisruptionMode, "leaf %s", l.Name) {
+				assert.NotNil(t, l.DisruptionMode.All, "leaf %s should be All", l.Name)
+			}
+		}
+		for _, child := range c.CompositePodGroupTemplates {
+			walk(child)
+		}
+	}
+	walk(wl.Spec.CompositePodGroupTemplates[0])
+
+	js.Spec.Scheduling.ReplicatedJobs[0].DisruptionMode = &schedulingv1alpha3.WorkloadCompositePodGroupDisruptionMode{Single: &schedulingv1alpha3.WorkloadCompositePodGroupSingleDisruptionMode{}}
+	assert.NotEmpty(t, validateCompositeWorkload(context.Background(), js, schedulingRootPath), "an explicit Single under an All root must be rejected")
+}
+
+// TestCompositeBasicEntryUnderGangRoot verifies that an explicit Basic entry
+// under a Gang root is rejected: the policy is not copied down, and upstream
+// requires every descendant of a Gang node to be Gang.
+func TestCompositeBasicEntryUnderGangRoot(t *testing.T) {
+	js := compositeJobSet(
+		[]jobset.ReplicatedJob{rjob("leader", 1, 1), rjob("workers", 1, 2)},
+		&jobset.JobSetScheduling{
+			SchedulingPolicy: compositeGang(),
+			ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+				{TargetReplicatedJobs: []string{"leader"}, SchedulingPolicy: compositeBasic()},
+				{TargetReplicatedJobs: []string{"workers"}},
+			},
+		},
+	)
+	assert.NotEmpty(t, validateCompositeWorkload(context.Background(), js, schedulingRootPath))
+}
+
+// TestCompositePriorityClassName verifies that every template of the tree,
+// composite ones included, carries the JobSet's priorityClassName, as upstream
+// validateWorkloadPriority requires.
+func TestCompositePriorityClassName(t *testing.T) {
+	withPriority := func(r jobset.ReplicatedJob) jobset.ReplicatedJob {
+		r.Template.Spec.Template.Spec.PriorityClassName = "high"
+		return r
+	}
+	js := compositeJobSet(
+		[]jobset.ReplicatedJob{withPriority(rjob("leader", 1, 1)), withPriority(rjob("workers", 2, 2))},
+		&jobset.JobSetScheduling{
+			SchedulingPolicy: compositeGang(),
+			ReplicatedJobs:   []jobset.ReplicatedJobScheduling{{TargetReplicatedJobs: []string{"workers"}, Job: jobGang()}},
+		},
+	)
+	wl, err := buildCompositeWorkload(js)
+	require.NoError(t, err)
+	var walk func(c schedulingv1beta1.CompositePodGroupTemplate)
+	walk = func(c schedulingv1beta1.CompositePodGroupTemplate) {
+		assert.Equal(t, "high", c.PriorityClassName, "composite %s", c.Name)
+		for _, l := range c.PodGroupTemplates {
+			assert.Equal(t, "high", l.PriorityClassName, "leaf %s", l.Name)
+		}
+		for _, child := range c.CompositePodGroupTemplates {
+			walk(child)
+		}
+	}
+	walk(wl.Spec.CompositePodGroupTemplates[0])
+}
+
 // TestCompositeWorkloadDriftAndPatch verifies which composite changes are
-// patched in place (leaf minCount) and which recreate the Workload (anything
-// else, including a CompositePodGroup's minGroupCount, which upstream does not
-// allow to change).
+// patched in place (a leaf minCount or a CompositePodGroup minGroupCount) and
+// which recreate the Workload (anything else, such as the template count).
 func TestCompositeWorkloadDriftAndPatch(t *testing.T) {
 	build := func(t *testing.T, js *jobset.JobSet) *schedulingv1beta1.Workload {
 		t.Helper()
@@ -327,12 +521,12 @@ func TestCompositeWorkloadDriftAndPatch(t *testing.T) {
 		assert.False(t, workloadNeedsRecreation(patched, scaled), "patched Workload should match desired")
 	})
 
-	t.Run("minGroupCount or template count change recreates", func(t *testing.T) {
+	t.Run("template count change recreates", func(t *testing.T) {
 		assert.True(t, workloadNeedsRecreation(build(t, perJob(2)), build(t, perJob(3))),
-			"changing the replicas under job changes minGroupCount and the template count, so it must recreate")
+			"changing the replicas under job changes the template count, so it must recreate")
 	})
 
-	t.Run("minGroupCount change alone recreates", func(t *testing.T) {
+	t.Run("minGroupCount change alone is patched in place", func(t *testing.T) {
 		existing, desired := build(t, sharedGroup(2)), build(t, sharedGroup(2))
 		existing.Spec.CompositePodGroupTemplates[0].SchedulingPolicy = schedulingv1beta1.CompositePodGroupSchedulingPolicy{
 			Gang: &schedulingv1beta1.CompositeGangSchedulingPolicy{MinGroupCount: 1},
@@ -340,9 +534,19 @@ func TestCompositeWorkloadDriftAndPatch(t *testing.T) {
 		desired.Spec.CompositePodGroupTemplates[0].SchedulingPolicy = schedulingv1beta1.CompositePodGroupSchedulingPolicy{
 			Gang: &schedulingv1beta1.CompositeGangSchedulingPolicy{MinGroupCount: 2},
 		}
-		assert.True(t, workloadNeedsRecreation(existing, desired), "a minGroupCount change must recreate, since upstream does not allow patching it")
-		_, changed := workloadWithPatchedMinCounts(existing, desired)
-		assert.False(t, changed, "minGroupCount must never be patched in place")
+		assert.False(t, workloadNeedsRecreation(existing, desired), "a minGroupCount change is mutable upstream and must not recreate")
+		patched, changed := workloadWithPatchedMinCounts(existing, desired)
+		require.True(t, changed, "a minGroupCount change should be detected as a patch")
+		assert.Equal(t, int32(2), patched.Spec.CompositePodGroupTemplates[0].SchedulingPolicy.Gang.MinGroupCount)
+		assert.False(t, workloadNeedsRecreation(patched, desired), "patched Workload should match desired")
+	})
+
+	t.Run("gang added or removed on a composite recreates", func(t *testing.T) {
+		existing, desired := build(t, sharedGroup(2)), build(t, sharedGroup(2))
+		desired.Spec.CompositePodGroupTemplates[0].SchedulingPolicy = schedulingv1beta1.CompositePodGroupSchedulingPolicy{
+			Gang: &schedulingv1beta1.CompositeGangSchedulingPolicy{MinGroupCount: 2},
+		}
+		assert.True(t, workloadNeedsRecreation(existing, desired), "switching Basic to Gang is immutable upstream and must recreate")
 	})
 
 	t.Run("constraints dropped by the API server are not drift", func(t *testing.T) {
@@ -380,7 +584,7 @@ func TestCompositeFanoutCap(t *testing.T) {
 			),
 			rejected: true,
 		},
-		"8 entries plus a fallback group is 9 groups under the root": {
+		"8 entries plus an untargeted ReplicatedJob is 9 groups under the root": {
 			js: func() *jobset.JobSet {
 				var rjobs []jobset.ReplicatedJob
 				var entries []jobset.ReplicatedJobScheduling
@@ -390,6 +594,18 @@ func TestCompositeFanoutCap(t *testing.T) {
 				}
 				rjobs = append(rjobs, rjob("untargeted", 1, 1))
 				return compositeJobSet(rjobs, &jobset.JobSetScheduling{SchedulingPolicy: compositeBasic(), ReplicatedJobs: entries})
+			}(),
+			rejected: true,
+		},
+		"9 targets in one entry is 9 leaves under one group": {
+			js: func() *jobset.JobSet {
+				var rjobs []jobset.ReplicatedJob
+				var targets []string
+				for _, n := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"} {
+					rjobs = append(rjobs, rjob(n, 1, 1))
+					targets = append(targets, n)
+				}
+				return compositeJobSet(rjobs, &jobset.JobSetScheduling{ReplicatedJobs: []jobset.ReplicatedJobScheduling{{TargetReplicatedJobs: targets}}})
 			}(),
 			rejected: true,
 		},
