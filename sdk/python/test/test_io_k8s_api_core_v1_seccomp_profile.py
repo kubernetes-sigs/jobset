@@ -36,6 +36,11 @@ class TestIoK8sApiCoreV1SeccompProfile(unittest.TestCase):
         if include_optional:
             return IoK8sApiCoreV1SeccompProfile(
                 localhost_profile = '',
+                oci = jobset.models.io/k8s/api/core/v1/security_profile_oci.io.k8s.api.core.v1.SecurityProfileOCI(
+                    base_profile = jobset.models.io/k8s/api/core/v1/security_profile_oci_base.io.k8s.api.core.v1.SecurityProfileOCIBase(
+                        localhost_profile = '', 
+                        type = '', ), 
+                    ref = '', ),
                 type = ''
             )
         else:

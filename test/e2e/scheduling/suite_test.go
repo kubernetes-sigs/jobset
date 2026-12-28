@@ -26,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 
+	configv1alpha1 "sigs.k8s.io/jobset/api/config/v1alpha1"
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
 	"sigs.k8s.io/jobset/test/util"
 )
@@ -38,6 +39,9 @@ const (
 var (
 	k8sClient client.Client
 	ctx       context.Context
+	// defaultCfg is the controller configuration the suite started with. Specs
+	// that change feature gates restore it when they finish.
+	defaultCfg *configv1alpha1.Configuration
 )
 
 func TestSchedulingE2E(t *testing.T) {
@@ -64,4 +68,5 @@ var _ = ginkgo.BeforeSuite(func() {
 	gomega.Expect(k8sClient).NotTo(gomega.BeNil())
 
 	util.JobSetReadyForTesting(ctx, k8sClient)
+	defaultCfg = util.GetJobSetConfiguration(ctx, k8sClient)
 })

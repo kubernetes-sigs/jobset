@@ -26,9 +26,9 @@ class IoK8sApiCoreV1SecretKeySelector(BaseModel):
     """
     SecretKeySelector selects a key of a Secret.
     """ # noqa: E501
-    key: StrictStr = Field(description="The key of the secret to select from.  Must be a valid secret key.")
-    name: Optional[StrictStr] = Field(default=None, description="Name of the referent. This field is effectively required, but due to backwards compatibility is allowed to be empty. Instances of this type with an empty value here are almost certainly wrong. More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names")
-    optional: Optional[StrictBool] = Field(default=None, description="Specify whether the Secret or its key must be defined")
+    key: StrictStr = Field(description="key is the key of the secret to select from.  Must be a valid secret key.")
+    name: Optional[StrictStr] = Field(default=None, description="name of the referent. This field is effectively required, but due to backwards compatibility is allowed to be empty. Instances of this type with an empty value here are almost certainly wrong. More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names")
+    optional: Optional[StrictBool] = Field(default=None, description="optional specifies whether the Secret or its key must be defined")
     __properties: ClassVar[List[str]] = ["key", "name", "optional"]
 
     model_config = ConfigDict(

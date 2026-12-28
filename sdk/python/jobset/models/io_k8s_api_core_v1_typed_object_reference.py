@@ -26,10 +26,10 @@ class IoK8sApiCoreV1TypedObjectReference(BaseModel):
     """
     TypedObjectReference contains enough information to let you locate the typed referenced object
     """ # noqa: E501
-    api_group: Optional[StrictStr] = Field(default=None, description="APIGroup is the group for the resource being referenced. If APIGroup is not specified, the specified Kind must be in the core API group. For any other third-party types, APIGroup is required.", alias="apiGroup")
-    kind: StrictStr = Field(description="Kind is the type of resource being referenced")
-    name: StrictStr = Field(description="Name is the name of resource being referenced")
-    namespace: Optional[StrictStr] = Field(default=None, description="Namespace is the namespace of resource being referenced Note that when a namespace is specified, a gateway.networking.k8s.io/ReferenceGrant object is required in the referent namespace to allow that namespace's owner to accept the reference. See the ReferenceGrant documentation for details. (Alpha) This field requires the CrossNamespaceVolumeDataSource feature gate to be enabled.")
+    api_group: Optional[StrictStr] = Field(default=None, description="apiGroup is the group for the resource being referenced. If APIGroup is not specified, the specified Kind must be in the core API group. For any other third-party types, APIGroup is required.", alias="apiGroup")
+    kind: StrictStr = Field(description="kind is the type of resource being referenced")
+    name: StrictStr = Field(description="name is the name of resource being referenced")
+    namespace: Optional[StrictStr] = Field(default=None, description="namespace is the namespace of resource being referenced Note that when a namespace is specified, a gateway.networking.k8s.io/ReferenceGrant object is required in the referent namespace to allow that namespace's owner to accept the reference. See the ReferenceGrant documentation for details. (Alpha) This field requires the CrossNamespaceVolumeDataSource feature gate to be enabled.")
     __properties: ClassVar[List[str]] = ["apiGroup", "kind", "name", "namespace"]
 
     model_config = ConfigDict(

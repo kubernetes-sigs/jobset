@@ -40,7 +40,6 @@ class TestIoK8sApiCoreV1ModifyVolumeStatus(unittest.TestCase):
             )
         else:
             return IoK8sApiCoreV1ModifyVolumeStatus(
-                status = '',
         )
         """
 

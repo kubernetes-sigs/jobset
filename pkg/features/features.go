@@ -17,6 +17,7 @@ limitations under the License.
 package features
 
 import (
+	"fmt"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/util/runtime"
@@ -85,6 +86,26 @@ const (
 	// the JobSet is resumed. This relies on the Kubernetes `MutablePodResourcesForSuspendedJobs`
 	// feature gate, which was introduced as alpha (disabled by default) in Kubernetes 1.35.
 	MutablePodResourcesForSuspendedJobSets featuregate.Feature = "MutablePodResourcesForSuspendedJobSets"
+
+	// owner: @yindia
+	// kep: https://github.com/kubernetes-sigs/jobset/blob/main/keps/969-WAS-integration/README.md
+	//
+	// JobSetGangOfGangs enables the composite PodGroup (gang of gangs) scheduling model.
+	// It extends JobSetWorkloadAwareSchedulingAPI rather than replacing it: both use the
+	// same spec.scheduling fields, and the two gates are meant to be enabled together.
+	//
+	// With it on, every JobSet with spec.scheduling compiles into one CompositePodGroup
+	// tree (root, one child CompositePodGroup per ReplicatedJob group, leaf PodGroups,
+	// linked through spec.parentCompositePodGroupName), the Alpha rules that keep the
+	// top-level and per-ReplicatedJob models apart are dropped, and the root policy is
+	// defaulted as described in KEP-969. With it off, the two models stay mutually
+	// exclusive and behavior is unchanged.
+	//
+	// Requires Kubernetes 1.38+ serving the scheduling.k8s.io/v1beta1 CompositePodGroup
+	// API (upstream CompositePodGroup feature gate enabled). Enabling JobSetGangOfGangs
+	// without JobSetWorkloadAwareSchedulingAPI is rejected at startup; see
+	// ValidateFeatureGates.
+	JobSetGangOfGangs featuregate.Feature = "JobSetGangOfGangs"
 )
 
 func init() {
@@ -113,6 +134,21 @@ var defaultFeatureGates = map[featuregate.Feature]featuregate.FeatureSpec{
 	JobSetWorkloadAwareSchedulingAPI: {Default: false, PreRelease: featuregate.Alpha},
 
 	MutablePodResourcesForSuspendedJobSets: {Default: false, PreRelease: featuregate.Alpha},
+
+	JobSetGangOfGangs: {Default: false, PreRelease: featuregate.Alpha},
+}
+
+// ValidateFeatureGates rejects unsupported feature-gate combinations at startup. It is a
+// fail-fast guard so an operator learns about a misconfiguration immediately rather than through
+// silently inert behavior.
+func ValidateFeatureGates() error {
+	// JobSetGangOfGangs extends JobSetWorkloadAwareSchedulingAPI and is only reachable
+	// through spec.scheduling, which the webhook rejects unless that gate is enabled.
+	// Enabling it alone would look enabled but do nothing, so reject it at startup.
+	if Enabled(JobSetGangOfGangs) && !Enabled(JobSetWorkloadAwareSchedulingAPI) {
+		return fmt.Errorf("feature gate %s requires %s to be enabled", JobSetGangOfGangs, JobSetWorkloadAwareSchedulingAPI)
+	}
+	return nil
 }
 
 func SetFeatureGateDuringTest(tb testing.TB, f featuregate.Feature, value bool) {

@@ -45,7 +45,6 @@ class TestIoK8sApimachineryPkgApisMetaV1Condition(unittest.TestCase):
         else:
             return IoK8sApimachineryPkgApisMetaV1Condition(
                 last_transition_time = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'),
-                message = '',
                 reason = '',
                 status = '',
                 type = '',

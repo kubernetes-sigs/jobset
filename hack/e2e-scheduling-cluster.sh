@@ -9,7 +9,7 @@
 # Required environment variables (set defaults via Makefile or caller):
 #   KUSTOMIZE, KIND       — paths to tool binaries
 #   KIND_CLUSTER_NAME     — Kind cluster name (default: was-test)
-#   WAS_K8S_VERSION       — Kubernetes release (default: v1.37.0)
+#   WAS_K8S_VERSION       — Kubernetes release (default: v1.38.0-beta.0)
 #   WAS_NODE_IMAGE        — Kind node image name (default: jobset/kind-node:${WAS_K8S_VERSION})
 #   IMAGE_TAG             — JobSet controller image tag
 #   ARTIFACTS             — directory for logs and test artifacts
@@ -28,7 +28,7 @@ export KUSTOMIZE
 KIND="$(cd "$PWD" && realpath "${KIND:-$PWD/bin/kind}")"
 export KIND
 export KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-was-test}"
-export WAS_K8S_VERSION="${WAS_K8S_VERSION:-v1.37.0}"
+export WAS_K8S_VERSION="${WAS_K8S_VERSION:-v1.38.0-beta.0}"
 export WAS_NODE_IMAGE="${WAS_NODE_IMAGE:-jobset/kind-node:${WAS_K8S_VERSION}}"
 export E2E_TARGET_FOLDER="${E2E_TARGET_FOLDER:-scheduling}"
 export NAMESPACE="${NAMESPACE:-jobset-system}"

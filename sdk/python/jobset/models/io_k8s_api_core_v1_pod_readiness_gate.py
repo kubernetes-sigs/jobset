@@ -26,7 +26,7 @@ class IoK8sApiCoreV1PodReadinessGate(BaseModel):
     """
     PodReadinessGate contains the reference to a pod condition
     """ # noqa: E501
-    condition_type: StrictStr = Field(description="ConditionType refers to a condition in the pod's condition list with matching type.", alias="conditionType")
+    condition_type: StrictStr = Field(description="conditionType refers to a condition in the pod's condition list with matching type.", alias="conditionType")
     __properties: ClassVar[List[str]] = ["conditionType"]
 
     model_config = ConfigDict(

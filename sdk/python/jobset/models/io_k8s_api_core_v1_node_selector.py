@@ -27,7 +27,7 @@ class IoK8sApiCoreV1NodeSelector(BaseModel):
     """
     A node selector represents the union of the results of one or more label queries over a set of nodes; that is, it represents the OR of the selectors represented by the node selector terms.
     """ # noqa: E501
-    node_selector_terms: List[IoK8sApiCoreV1NodeSelectorTerm] = Field(description="Required. A list of node selector terms. The terms are ORed.", alias="nodeSelectorTerms")
+    node_selector_terms: List[IoK8sApiCoreV1NodeSelectorTerm] = Field(description="nodeSelectorTerms is a list of node selector terms. The terms are ORed. Required. A list of node selector terms. The terms are ORed.", alias="nodeSelectorTerms")
     __properties: ClassVar[List[str]] = ["nodeSelectorTerms"]
 
     model_config = ConfigDict(

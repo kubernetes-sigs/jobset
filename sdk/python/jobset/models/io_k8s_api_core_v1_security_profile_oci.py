@@ -17,19 +17,19 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
-from jobset.models.io_k8s_api_scheduling_v1alpha3_workload_pod_group_gang_scheduling_policy import IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy
+from jobset.models.io_k8s_api_core_v1_security_profile_oci_base import IoK8sApiCoreV1SecurityProfileOCIBase
 from typing import Optional, Set
 from typing_extensions import Self
 
-class IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingPolicy(BaseModel):
+class IoK8sApiCoreV1SecurityProfileOCI(BaseModel):
     """
-    WorkloadPodGroupSchedulingPolicy defines the scheduling policy for a group of pods managed by a workload controller. Exactly one policy must be set.
+    SecurityProfileOCI references a security profile stored as an artifact in an OCI registry, with an optional base profile.
     """ # noqa: E501
-    basic: Optional[Dict[str, Any]] = Field(default=None, description="WorkloadPodGroupBasicSchedulingPolicy indicates standard Kubernetes scheduling behavior.")
-    gang: Optional[IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy] = None
-    __properties: ClassVar[List[str]] = ["basic", "gang"]
+    base_profile: Optional[IoK8sApiCoreV1SecurityProfileOCIBase] = Field(default=None, alias="baseProfile")
+    ref: StrictStr = Field(description="ref is the OCI reference of the profile. It must be a digest-pinned reference in canonical form, registry/repository@<algorithm>:<digest>, with the registry spelled out (for example docker.io/library/profile, not profile or docker.io/profile). Tags are rejected. The digest algorithm must be sha256, sha384, or sha512. The maximum length is 1024 characters. Pull secrets are assembled in the same way as for the container image by looking up node credentials, service account image pull secrets, and pod spec image pull secrets.")
+    __properties: ClassVar[List[str]] = ["baseProfile", "ref"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -49,7 +49,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingPolicy(BaseModel):
 
     @classmethod
     def from_json(cls, json_str: str) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingPolicy from a JSON string"""
+        """Create an instance of IoK8sApiCoreV1SecurityProfileOCI from a JSON string"""
         return cls.from_dict(json.loads(json_str))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -70,14 +70,14 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingPolicy(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
-        # override the default output from pydantic by calling `to_dict()` of gang
-        if self.gang:
-            _dict['gang'] = self.gang.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of base_profile
+        if self.base_profile:
+            _dict['baseProfile'] = self.base_profile.to_dict()
         return _dict
 
     @classmethod
     def from_dict(cls, obj: Optional[Dict[str, Any]]) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingPolicy from a dict"""
+        """Create an instance of IoK8sApiCoreV1SecurityProfileOCI from a dict"""
         if obj is None:
             return None
 
@@ -85,8 +85,8 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingPolicy(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "basic": obj.get("basic"),
-            "gang": IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy.from_dict(obj["gang"]) if obj.get("gang") is not None else None
+            "baseProfile": IoK8sApiCoreV1SecurityProfileOCIBase.from_dict(obj["baseProfile"]) if obj.get("baseProfile") is not None else None,
+            "ref": obj.get("ref")
         })
         return _obj
 

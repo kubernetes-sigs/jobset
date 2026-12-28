@@ -292,7 +292,7 @@ PodGroup shared across all of the ReplicatedJob's replicas.</p>
     
   
 <tr><td><code>schedulingPolicy</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadpodgroupschedulingpolicy-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupSchedulingPolicy</code></a>
+<code>k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupSchedulingPolicy</code>
 </td>
 <td>
    <p>schedulingPolicy defines the scheduling policy (basic or gang) applied to each
@@ -300,7 +300,7 @@ replica of the targeted ReplicatedJobs.</p>
 </td>
 </tr>
 <tr><td><code>schedulingConstraints</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadpodgroupschedulingconstraints-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupSchedulingConstraints</code></a>
+<code>k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupSchedulingConstraints</code>
 </td>
 <td>
    <p>schedulingConstraints defines topology constraints applied to each replica of
@@ -308,14 +308,14 @@ the targeted ReplicatedJobs.</p>
 </td>
 </tr>
 <tr><td><code>disruptionMode</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadpodgroupdisruptionmode-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupDisruptionMode</code></a>
+<code>k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupDisruptionMode</code>
 </td>
 <td>
    <p>disruptionMode defines how pods within a single replica can be disrupted.</p>
 </td>
 </tr>
 <tr><td><code>resourceClaims</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadpodgroupresourceclaim-v1alpha3-scheduling"><code>[]k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupResourceClaim</code></a>
+<code>[]k8s.io/api/scheduling/v1alpha3.WorkloadPodGroupResourceClaim</code>
 </td>
 <td>
    <p>resourceClaims defines claims shared by all pods in each Job's PodGroup.</p>
@@ -345,9 +345,8 @@ the targeted ReplicatedJobs.</p>
 
 
 <p>JobSetScheduling defines the Workload-Aware Scheduling configuration for a JobSet.
-A JobSet must configure scheduling using exactly one of two mutually exclusive
-models, since composite Gang-of-Gangs PodGroup hierarchies linking a parent
-PodGroup to leaf PodGroups are not implemented in alpha:</p>
+With the JobSetGangOfGangs feature gate disabled (alpha default), a JobSet must
+configure scheduling using exactly one of two mutually exclusive models:</p>
 <ul>
 <li>the top-level (composite) model: set schedulingPolicy,
 schedulingConstraints, and/or disruptionMode to configure a single PodGroup
@@ -363,6 +362,13 @@ sequentially, so a single top-level PodGroup could never reach its minCount. A
 JobSet using sequenced startup must therefore use the per-ReplicatedJob model;
 top-level scheduling (including the defaulted top-level gang) is rejected with
 sequenced startup.</p>
+<p>With JobSetGangOfGangs enabled, every JobSet that sets spec.scheduling compiles
+into one CompositePodGroup tree: a root CompositePodGroup from the top-level
+fields, one CompositePodGroup per replicatedJobs entry plus one fallback group
+for ReplicatedJobs no entry targets, and leaf PodGroups beneath them. The two
+models may then be combined, and untargeted ReplicatedJobs are allowed.
+Because CEL cannot read feature gates, these gate-aware rules are enforced in
+the validating webhook (validateScheduling) rather than as type-level CEL rules.</p>
 
 
 <table class="table">
@@ -371,7 +377,7 @@ sequenced startup.</p>
     
   
 <tr><td><code>schedulingPolicy</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupschedulingpolicy-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingPolicy</code></a>
+<code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingPolicy</code>
 </td>
 <td>
    <p>schedulingPolicy defines the composite-level scheduling policy for the entire JobSet.
@@ -381,23 +387,30 @@ Top-level scheduling, including this defaulted top-level gang, is forbidden with
 sequenced startup (DependsOn or an InOrder StartupPolicy), since a single PodGroup
 spanning the whole JobSet could never reach its minCount while Jobs are created
 sequentially. Configure Gang policies under replicatedJobs instead in that case.
-Mutually exclusive with replicatedJobs: see the type-level comment.</p>
+Mutually exclusive with replicatedJobs unless JobSetGangOfGangs is enabled:
+see the type-level comment. With JobSetGangOfGangs enabled it configures the
+root CompositePodGroup and, when nil, defaults to Basic if only replicatedJobs
+is set and to Gang otherwise.
+gang.minGroupCount requires JobSetGangOfGangs and cannot exceed the number of
+groups under the root; it is otherwise rejected by the validating webhook.</p>
 </td>
 </tr>
 <tr><td><code>schedulingConstraints</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupschedulingconstraints-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingConstraints</code></a>
+<code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingConstraints</code>
 </td>
 <td>
    <p>schedulingConstraints defines composite-level topology constraints for the entire JobSet.
-Mutually exclusive with replicatedJobs: see the type-level comment.</p>
+Mutually exclusive with replicatedJobs unless JobSetGangOfGangs is enabled:
+see the type-level comment.</p>
 </td>
 </tr>
 <tr><td><code>disruptionMode</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupdisruptionmode-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupDisruptionMode</code></a>
+<code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupDisruptionMode</code>
 </td>
 <td>
    <p>disruptionMode defines how the entire composite group can be disrupted.
-Mutually exclusive with replicatedJobs: see the type-level comment.</p>
+Mutually exclusive with replicatedJobs unless JobSetGangOfGangs is enabled:
+see the type-level comment.</p>
 </td>
 </tr>
 <tr><td><code>replicatedJobs</code><br/>
@@ -405,10 +418,12 @@ Mutually exclusive with replicatedJobs: see the type-level comment.</p>
 </td>
 <td>
    <p>replicatedJobs specifies per-ReplicatedJob composite-level scheduling overrides.
-Each entry targets one or more named ReplicatedJobs. Mutually exclusive with the
-top-level schedulingPolicy, schedulingConstraints, and disruptionMode fields: see
-the type-level comment. When set, every ReplicatedJob in the JobSet must be
-targeted by exactly one entry.
+Each entry targets one or more named ReplicatedJobs. With JobSetGangOfGangs
+disabled, mutually exclusive with the top-level schedulingPolicy,
+schedulingConstraints, and disruptionMode fields, and every ReplicatedJob in the
+JobSet must be targeted by exactly one entry: see the type-level comment. With
+JobSetGangOfGangs enabled, may be combined with the top-level fields, and
+untargeted ReplicatedJobs fall back to one shared group under the root.
 The list is limited to a maximum of 8 entries, since each entry compiles into
 at least one PodGroupTemplate and the Workload API allows at most 8 templates.</p>
 </td>
@@ -796,6 +811,10 @@ This API is mutually exclusive with the StartupPolicy API.</p>
 
 <p>ReplicatedJobScheduling targets one or more named ReplicatedJobs with
 composite-level scheduling configuration.</p>
+<p>When job is set, schedulingPolicy, schedulingConstraints, and disruptionMode
+cannot be set unless the JobSetGangOfGangs feature gate is enabled. Because
+CEL cannot read feature gates, that rule is enforced in the validating
+webhook; only the gate-independent single-target rule is a CEL rule here.</p>
 
 
 <table class="table">
@@ -815,16 +834,19 @@ and the length of each replicatedJobName can not exceed 256 characters.</p>
 </td>
 </tr>
 <tr><td><code>schedulingPolicy</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupschedulingpolicy-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingPolicy</code></a>
+<code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingPolicy</code>
 </td>
 <td>
    <p>schedulingPolicy defines the composite-level scheduling policy (basic or gang) for
 jobs created by the targeted ReplicatedJobs.
-Defaults to Gang when not specified.</p>
+Defaults to Gang when not specified.
+gang.minGroupCount requires JobSetGangOfGangs, is only allowed when job is set
+(one child per Job replica), and cannot exceed the number of replicas; it is
+otherwise rejected by the validating webhook.</p>
 </td>
 </tr>
 <tr><td><code>schedulingConstraints</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupschedulingconstraints-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingConstraints</code></a>
+<code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupSchedulingConstraints</code>
 </td>
 <td>
    <p>schedulingConstraints defines composite-level topology constraints for the targeted
@@ -832,7 +854,7 @@ ReplicatedJobs' pods.</p>
 </td>
 </tr>
 <tr><td><code>disruptionMode</code><br/>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#workloadcompositepodgroupdisruptionmode-v1alpha3-scheduling"><code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupDisruptionMode</code></a>
+<code>k8s.io/api/scheduling/v1alpha3.WorkloadCompositePodGroupDisruptionMode</code>
 </td>
 <td>
    <p>disruptionMode defines how pods within the targeted ReplicatedJobs can be disrupted.</p>
@@ -847,9 +869,12 @@ where each replica of the targeted ReplicatedJobs forms its own independent gang
 (i.e. one PodGroup per Job) instead of sharing a single PodGroup across every
 replica of the targeted ReplicatedJobs. This is part of the Gang-of-Gangs model.
 When set, targetReplicatedJobs must contain exactly one ReplicatedJob name, and
-the composite-level schedulingPolicy, schedulingConstraints, and disruptionMode
-fields on this ReplicatedJobScheduling must not be set, since they configure
-a shared PodGroup that job replaces with one PodGroup per Job.</p>
+the targeted ReplicatedJob may have at most 8 replicas (one PodGroupTemplate
+each). With JobSetGangOfGangs disabled, the composite-level schedulingPolicy,
+schedulingConstraints, and disruptionMode fields on this
+ReplicatedJobScheduling must not be set, since there is no CompositePodGroup to
+hold them above the per-Job PodGroups. With JobSetGangOfGangs enabled they
+configure the entry's CompositePodGroup above the per-Job PodGroups.</p>
 </td>
 </tr>
 </tbody>

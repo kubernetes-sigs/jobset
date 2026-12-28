@@ -29,7 +29,7 @@ class IoK8sApiBatchV1JobTemplateSpec(BaseModel):
     JobTemplateSpec describes the data a Job should have when created from a template
     """ # noqa: E501
     metadata: Optional[IoK8sApimachineryPkgApisMetaV1ObjectMeta] = None
-    spec: Optional[IoK8sApiBatchV1JobSpec] = None
+    spec: IoK8sApiBatchV1JobSpec
     __properties: ClassVar[List[str]] = ["metadata", "spec"]
 
     model_config = ConfigDict(
