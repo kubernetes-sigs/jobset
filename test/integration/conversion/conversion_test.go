@@ -114,6 +114,29 @@ var _ = Describe("JobSet conversion webhook", func() {
 		Expect(stored.Spec.FailurePolicy.RestartStrategy).To(Equal(jobset.BlockingRecreate))
 	})
 
+	It("accepts a v1 update that omits maxRestarts", func() {
+		// maxRestarts defaults to 0 in v1, so an update that leaves it out
+		// still equals the stored value and passes the immutability rule on
+		// spec.failurePolicy.
+		in := newV1JobSet("max-restarts", ns.Name)
+		in.Spec.FailurePolicy = &jobsetv1.FailurePolicy{RestartPolicy: ptr.To(jobsetv1.Recreate)}
+		Expect(k8sClient.Create(ctx, in)).To(Succeed())
+
+		got := &jobsetv1.JobSet{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(in), got)).To(Succeed())
+		Expect(got.Spec.FailurePolicy.MaxRestarts).To(Equal(ptr.To[int32](0)))
+
+		By("updating the JobSet through v1 without maxRestarts")
+		got.Labels = map[string]string{"updated": "true"}
+		got.Spec.FailurePolicy.MaxRestarts = nil
+		Expect(k8sClient.Update(ctx, got)).To(Succeed())
+
+		stored := &jobset.JobSet{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(in), stored)).To(Succeed())
+		Expect(stored.Labels).To(HaveKeyWithValue("updated", "true"))
+		Expect(stored.Spec.FailurePolicy.MaxRestarts).To(Equal(int32(0)))
+	})
+
 	It("keeps a v1 Ready chain as dependsOn", func() {
 		in := newV1JobSet("ready-chain", ns.Name)
 		chain := []jobsetv1.DependsOn{{Name: "leader", Status: jobsetv1.DependencyReady}}

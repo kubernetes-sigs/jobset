@@ -112,6 +112,7 @@ spec:
                   finished with status failed.
                 properties:
                   maxRestarts:
+                    default: 0
                     description: |-
                       maxRestarts defines the limit on the number of JobSet restarts.
                       If the restart strategy "InPlaceRestart" is used, this field
@@ -119,6 +120,7 @@ spec:
                       any child container. This is required to handle the edge case
                       in which a container keeps failing too fast to complete a JobSet
                       restart.
+                      Defaults to 0.
                     format: int32
                     type: integer
                   restartPolicy:

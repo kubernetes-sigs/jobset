@@ -277,6 +277,35 @@ func newFiller(seed int64) *randfill.Filler {
 	)
 }
 
+// TestConvertJobSetSpec converts a bare JobSetSpec, as callers that embed it
+// (such as Kubeflow Trainer) do, and expects the same startupPolicy mapping as
+// a whole JobSet.
+func TestConvertJobSetSpec(t *testing.T) {
+	t.Run("v1alpha2 InOrder becomes a Ready dependsOn chain", func(t *testing.T) {
+		in := hubJobSet(func(js *v1alpha2.JobSet) {
+			js.Spec.StartupPolicy.StartupPolicyOrder = v1alpha2.InOrder
+		}).Spec
+		got := JobSetSpec{}
+		require.NoError(t, Convert_v1alpha2_JobSetSpec_To_v1_JobSetSpec(&in, &got, nil))
+		assert.Equal(t, spokeJobSet(inOrderChain).Spec, got)
+	})
+
+	t.Run("v1alpha2 InOrder together with dependsOn is rejected", func(t *testing.T) {
+		in := hubJobSet(func(js *v1alpha2.JobSet) {
+			js.Spec.StartupPolicy.StartupPolicyOrder = v1alpha2.InOrder
+			js.Spec.ReplicatedJobs[2].DependsOn = []v1alpha2.DependsOn{{Name: "a", Status: v1alpha2.DependencyComplete}}
+		}).Spec
+		assert.Error(t, Convert_v1alpha2_JobSetSpec_To_v1_JobSetSpec(&in, &JobSetSpec{}, nil))
+	})
+
+	t.Run("v1 gets the AnyOrder startupPolicy and keeps dependsOn", func(t *testing.T) {
+		in := spokeJobSet(inOrderChain).Spec
+		got := v1alpha2.JobSetSpec{}
+		require.NoError(t, Convert_v1_JobSetSpec_To_v1alpha2_JobSetSpec(&in, &got, nil))
+		assert.Equal(t, hubJobSet(hubReadyChain).Spec, got)
+	})
+}
+
 // TestRoundTripV1alpha2 converts random v1alpha2 JobSets to v1 and back.
 // A missing startupPolicy comes back as the default AnyOrder, and an InOrder
 // startupPolicy comes back as AnyOrder with the equivalent Ready chain.

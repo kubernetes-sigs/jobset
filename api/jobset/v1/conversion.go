@@ -31,20 +31,22 @@ import (
 // data they point to, so the output shares memory with the input. The
 // functions below clone anything they modify to keep the input unchanged.
 
-// Convert_v1alpha2_JobSet_To_v1_JobSet converts a v1alpha2 JobSet to v1.
-// v1 has no startupPolicy, so an InOrder startupPolicy is shown as a dependsOn
-// chain, where every ReplicatedJob after the first depends on the previous one
-// being Ready. The deprecated startupPolicy is not restored on the way back:
-// a v1 write stores the chain as dependsOn.
-func Convert_v1alpha2_JobSet_To_v1_JobSet(in *v1alpha2.JobSet, out *JobSet, s conversion.Scope) error {
-	if err := autoConvert_v1alpha2_JobSet_To_v1_JobSet(in, out, s); err != nil {
+// Convert_v1alpha2_JobSetSpec_To_v1_JobSetSpec converts a v1alpha2 JobSetSpec
+// to v1. v1 has no startupPolicy, so an InOrder startupPolicy is shown as a
+// dependsOn chain, where every ReplicatedJob after the first depends on the
+// previous one being Ready. The deprecated startupPolicy is not restored on
+// the way back: a v1 write stores the chain as dependsOn. The mapping lives on
+// the spec so that callers converting an embedded JobSetSpec, such as
+// Kubeflow Trainer, keep the start order.
+func Convert_v1alpha2_JobSetSpec_To_v1_JobSetSpec(in *v1alpha2.JobSetSpec, out *JobSetSpec, s conversion.Scope) error {
+	if err := autoConvert_v1alpha2_JobSetSpec_To_v1_JobSetSpec(in, out, s); err != nil {
 		return err
 	}
-	if in.Spec.StartupPolicy == nil || in.Spec.StartupPolicy.StartupPolicyOrder != v1alpha2.InOrder {
+	if in.StartupPolicy == nil || in.StartupPolicy.StartupPolicyOrder != v1alpha2.InOrder {
 		return nil
 	}
 
-	replicatedJobs := slices.Clone(out.Spec.ReplicatedJobs)
+	replicatedJobs := slices.Clone(out.ReplicatedJobs)
 	for i := range replicatedJobs {
 		if len(replicatedJobs[i].DependsOn) > 0 {
 			return fmt.Errorf("replicatedJob %q sets dependsOn together with the InOrder startupPolicy", replicatedJobs[i].Name)
@@ -53,25 +55,18 @@ func Convert_v1alpha2_JobSet_To_v1_JobSet(in *v1alpha2.JobSet, out *JobSet, s co
 			replicatedJobs[i].DependsOn = []DependsOn{{Name: replicatedJobs[i-1].Name, Status: DependencyReady}}
 		}
 	}
-	out.Spec.ReplicatedJobs = replicatedJobs
+	out.ReplicatedJobs = replicatedJobs
 	return nil
 }
 
-// Convert_v1_JobSet_To_v1alpha2_JobSet converts a v1 JobSet to v1alpha2 with
-// the default AnyOrder startupPolicy. dependsOn is kept as it is.
-func Convert_v1_JobSet_To_v1alpha2_JobSet(in *JobSet, out *v1alpha2.JobSet, s conversion.Scope) error {
-	if err := autoConvert_v1_JobSet_To_v1alpha2_JobSet(in, out, s); err != nil {
+// Convert_v1_JobSetSpec_To_v1alpha2_JobSetSpec converts a v1 JobSetSpec to
+// v1alpha2 with the default AnyOrder startupPolicy. dependsOn is kept as it is.
+func Convert_v1_JobSetSpec_To_v1alpha2_JobSetSpec(in *JobSetSpec, out *v1alpha2.JobSetSpec, s conversion.Scope) error {
+	if err := autoConvert_v1_JobSetSpec_To_v1alpha2_JobSetSpec(in, out, s); err != nil {
 		return err
 	}
-	out.Spec.StartupPolicy = &v1alpha2.StartupPolicy{StartupPolicyOrder: v1alpha2.AnyOrder}
+	out.StartupPolicy = &v1alpha2.StartupPolicy{StartupPolicyOrder: v1alpha2.AnyOrder}
 	return nil
-}
-
-// Convert_v1alpha2_JobSetSpec_To_v1_JobSetSpec drops startupPolicy, which has
-// no v1 field. Convert_v1alpha2_JobSet_To_v1_JobSet maps an InOrder
-// startupPolicy to dependsOn.
-func Convert_v1alpha2_JobSetSpec_To_v1_JobSetSpec(in *v1alpha2.JobSetSpec, out *JobSetSpec, s conversion.Scope) error {
-	return autoConvert_v1alpha2_JobSetSpec_To_v1_JobSetSpec(in, out, s)
 }
 
 // Convert_v1alpha2_JobSetStatus_To_v1_JobSetStatus renames the Completed

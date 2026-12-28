@@ -70,6 +70,8 @@ func TestCRDVersions(t *testing.T) {
 //   - spec.startupPolicy is removed in favor of dependsOn (#956).
 //   - spec.replicatedJobs is required with at least one entry (#1380).
 //   - spec.failurePolicy.restartStrategy is renamed to restartPolicy (#1090).
+//   - spec.failurePolicy.maxRestarts is a pointer and defaults to 0, so an
+//     update that omits it still equals the stored value.
 //   - status.replicatedJobsStatus[].succeeded is renamed to complete (#723).
 //   - The Completed printer column becomes Complete (#723).
 //   - Names get the maxLength the webhook already enforces: 63 for managedBy,
@@ -92,6 +94,7 @@ func TestCRDSchemaV1Changes(t *testing.T) {
 	failurePolicyProps := child(t, wantSpecProps, "failurePolicy", "properties")
 	failurePolicyProps["restartPolicy"] = failurePolicyProps["restartStrategy"]
 	delete(failurePolicyProps, "restartStrategy")
+	child(t, failurePolicyProps, "maxRestarts")["default"] = float64(0)
 
 	setMaxLength := func(m map[string]any, n int, keys ...string) {
 		child(t, m, keys...)["maxLength"] = float64(n)

@@ -30,6 +30,7 @@ type FailurePolicyApplyConfiguration struct {
 	// any child container. This is required to handle the edge case
 	// in which a container keeps failing too fast to complete a JobSet
 	// restart.
+	// Defaults to 0.
 	MaxRestarts *int32 `json:"maxRestarts,omitempty"`
 	// restartPolicy defines the policy to use when restarting the JobSet.
 	// Defaults to Recreate.
