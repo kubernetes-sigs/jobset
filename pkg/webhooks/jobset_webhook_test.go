@@ -2673,6 +2673,9 @@ func TestValidateCreate(t *testing.T) {
 		},
 	}
 
+	dottedVolumePod := validPodTemplateSpec.DeepCopy()
+	dottedVolumePod.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: "test.volume", MountPath: "/test/path"}}
+
 	volumeClaimPolicyTests := []validationTestCase{
 		{
 			name: "volumeClaimPolicy is valid since volume exists in the container",
@@ -2912,7 +2915,29 @@ func TestValidateCreate(t *testing.T) {
 					},
 				},
 			},
-			want: errors.Join(fmt.Errorf("a lowercase RFC 1123 subdomain must consist of lower case alphanumeric characters")),
+			want: errors.New("a lowercase RFC 1123 label must consist of lower case alphanumeric characters"),
+		},
+		{
+			name: "volumeClaimPolicy rejects a dotted template name even with a matching volumeMount",
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					SuccessPolicy: &jobset.SuccessPolicy{},
+					VolumeClaimPolicies: []jobset.VolumeClaimPolicy{{
+						Templates: []corev1.PersistentVolumeClaim{{
+							ObjectMeta: metav1.ObjectMeta{Name: "test.volume"},
+							Spec:       testPVCSpec,
+						}},
+					}},
+					ReplicatedJobs: []jobset.ReplicatedJob{{
+						Name:      "job-1",
+						GroupName: "default",
+						Replicas:  1,
+						Template:  batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Template: *dottedVolumePod}},
+					}},
+				},
+			},
+			want: errors.New(`Invalid value: "test.volume": must not contain dots`),
 		},
 		{
 			name: "volumeClaimPolicy is invalid since template name is too long",
@@ -3542,6 +3567,117 @@ func TestValidateCreate(t *testing.T) {
 			},
 			want: errors.Join(fmt.Errorf("replicatedJob job-1: completions and parallelism must be set and equal to each other when in-place restart is enabled")),
 		},
+		{
+			name:                 "InPlaceRestart enabled: dependsOn is set",
+			enableInPlaceRestart: true,
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					SuccessPolicy: &jobset.SuccessPolicy{},
+					FailurePolicy: &jobset.FailurePolicy{
+						RestartStrategy: jobset.InPlaceRestart,
+					},
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:      "leader",
+							GroupName: "default",
+							Replicas:  1,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism:          ptr.To[int32](1),
+									Completions:          ptr.To[int32](1),
+									BackoffLimit:         ptr.To[int32](math.MaxInt32),
+									PodReplacementPolicy: ptr.To(batchv1.Failed),
+									Template:             validPodTemplateSpec,
+								},
+							},
+						},
+						{
+							Name:      "follower",
+							GroupName: "default",
+							Replicas:  1,
+							DependsOn: []jobset.DependsOn{{Name: "leader", Status: jobset.DependencyReady}},
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism:          ptr.To[int32](1),
+									Completions:          ptr.To[int32](1),
+									BackoffLimit:         ptr.To[int32](math.MaxInt32),
+									PodReplacementPolicy: ptr.To(batchv1.Failed),
+									Template:             validPodTemplateSpec,
+								},
+							},
+						},
+					},
+				},
+			},
+			want: errors.Join(fmt.Errorf("replicatedJob follower: dependsOn cannot be set when in-place restart is enabled")),
+		},
+		{
+			name:                 "InPlaceRestart enabled: startupPolicyOrder is InOrder",
+			enableInPlaceRestart: true,
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					SuccessPolicy: &jobset.SuccessPolicy{},
+					FailurePolicy: &jobset.FailurePolicy{
+						RestartStrategy: jobset.InPlaceRestart,
+					},
+					StartupPolicy: &jobset.StartupPolicy{
+						StartupPolicyOrder: jobset.InOrder,
+					},
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:      "leader",
+							GroupName: "default",
+							Replicas:  1,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism:          ptr.To[int32](1),
+									Completions:          ptr.To[int32](1),
+									BackoffLimit:         ptr.To[int32](math.MaxInt32),
+									PodReplacementPolicy: ptr.To(batchv1.Failed),
+									Template:             validPodTemplateSpec,
+								},
+							},
+						},
+					},
+				},
+			},
+			want: errors.Join(fmt.Errorf("startupPolicyOrder cannot be InOrder when in-place restart is enabled")),
+		},
+		{
+			name:                 "InPlaceRestart enabled: startupPolicyOrder is AnyOrder",
+			enableInPlaceRestart: true,
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					SuccessPolicy: &jobset.SuccessPolicy{},
+					FailurePolicy: &jobset.FailurePolicy{
+						RestartStrategy: jobset.InPlaceRestart,
+					},
+					StartupPolicy: &jobset.StartupPolicy{
+						StartupPolicyOrder: jobset.AnyOrder,
+					},
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:      "leader",
+							GroupName: "default",
+							Replicas:  1,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism:          ptr.To[int32](1),
+									Completions:          ptr.To[int32](1),
+									BackoffLimit:         ptr.To[int32](math.MaxInt32),
+									PodReplacementPolicy: ptr.To(batchv1.Failed),
+									Template:             validPodTemplateSpec,
+								},
+							},
+						},
+					},
+				},
+			},
+			want: nil,
+		},
 	}
 
 	activeDeadlineSecondsTests := []validationTestCase{
@@ -4142,6 +4278,109 @@ func TestValidateCreate(t *testing.T) {
 			},
 			want: errors.Join(fmt.Errorf("spec.scheduling.replicatedJobs[0].job.schedulingPolicy.gang.minCount: Invalid value: 5: cannot exceed the per-Job pod count (parallelism) of replicatedJob \"workers\" (2)")),
 		},
+		{
+			name:                          "exclusive-topology on the JobSet is rejected with spec.scheduling",
+			enableWorkloadAwareScheduling: true,
+			js: &jobset.JobSet{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:        "js",
+					Annotations: map[string]string{jobset.ExclusiveKey: "rack"},
+				},
+				Spec: jobset.JobSetSpec{
+					SuccessPolicy: &jobset.SuccessPolicy{Operator: jobset.OperatorAll},
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:      "workers",
+							GroupName: "default",
+							Replicas:  2,
+							Template:  batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Parallelism: ptr.To[int32](4), Template: validPodTemplateSpec}},
+						},
+					},
+					Scheduling: &jobset.JobSetScheduling{},
+				},
+			},
+			want: errors.Join(fmt.Errorf("metadata.annotations[alpha.jobset.sigs.k8s.io/exclusive-topology]: Forbidden: %s", exclusivePlacementWithSchedulingErrMsg)),
+		},
+		{
+			name:                          "exclusive-topology on a replicatedJob template is rejected with spec.scheduling",
+			enableWorkloadAwareScheduling: true,
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					SuccessPolicy: &jobset.SuccessPolicy{Operator: jobset.OperatorAll},
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:      "workers",
+							GroupName: "default",
+							Replicas:  2,
+							Template: batchv1.JobTemplateSpec{
+								ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{jobset.ExclusiveKey: "rack"}},
+								Spec:       batchv1.JobSpec{Parallelism: ptr.To[int32](4), Template: validPodTemplateSpec},
+							},
+						},
+					},
+					Scheduling: &jobset.JobSetScheduling{
+						ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+							{TargetReplicatedJobs: []string{"workers"}, Job: &jobset.JobScheduling{}},
+						},
+					},
+				},
+			},
+			want: errors.Join(fmt.Errorf("spec.replicatedJobs[0].template.metadata.annotations[alpha.jobset.sigs.k8s.io/exclusive-topology]: Forbidden: %s", exclusivePlacementWithSchedulingErrMsg)),
+		},
+		{
+			name:                          "exclusive-topology with the node-selector strategy is rejected with spec.scheduling",
+			enableWorkloadAwareScheduling: true,
+			js: &jobset.JobSet{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "js",
+					Annotations: map[string]string{
+						jobset.ExclusiveKey:            "rack",
+						jobset.NodeSelectorStrategyKey: "true",
+					},
+				},
+				Spec: jobset.JobSetSpec{
+					SuccessPolicy: &jobset.SuccessPolicy{Operator: jobset.OperatorAll},
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:      "workers",
+							GroupName: "default",
+							Replicas:  2,
+							Template:  batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Parallelism: ptr.To[int32](4), Template: validPodTemplateSpec}},
+						},
+					},
+					Scheduling: &jobset.JobSetScheduling{},
+				},
+			},
+			want: errors.Join(fmt.Errorf("metadata.annotations[alpha.jobset.sigs.k8s.io/exclusive-topology]: Forbidden: %s", exclusivePlacementWithSchedulingErrMsg)),
+		},
+		{
+			name:                          "exclusive-topology is rejected with top-level basic scheduling",
+			enableWorkloadAwareScheduling: true,
+			js: &jobset.JobSet{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:        "js",
+					Annotations: map[string]string{jobset.ExclusiveKey: "rack"},
+				},
+				Spec: jobset.JobSetSpec{
+					SuccessPolicy: &jobset.SuccessPolicy{Operator: jobset.OperatorAll},
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:      "workers",
+							GroupName: "default",
+							Replicas:  2,
+							Template:  batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Parallelism: ptr.To[int32](4), Template: validPodTemplateSpec}},
+						},
+					},
+					Scheduling: &jobset.JobSetScheduling{
+						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
+							Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{},
+						},
+					},
+				},
+			},
+			want: errors.Join(fmt.Errorf("metadata.annotations[alpha.jobset.sigs.k8s.io/exclusive-topology]: Forbidden: %s", exclusivePlacementWithSchedulingErrMsg)),
+		},
 	}
 
 	testGroups := [][]validationTestCase{
@@ -4219,6 +4458,132 @@ func TestGetJobSetNameForValidation(t *testing.T) {
 	})
 }
 
+func TestValidateUpdateContainerResources(t *testing.T) {
+	tests := []struct {
+		name       string
+		enableGate bool
+		suspended  bool
+		mutate     func(*corev1.Container, *corev1.PodSpec)
+		wantError  bool
+	}{
+		{
+			name: "requests and limits are mutable", enableGate: true, suspended: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) {
+				c.Resources.Requests[corev1.ResourceCPU] = resource.MustParse("2")
+				c.Resources.Limits[corev1.ResourceCPU] = resource.MustParse("4")
+			},
+		},
+		{
+			name: "claim references are mutable", enableGate: true, suspended: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) {
+				c.Resources.Claims = []corev1.ResourceClaim{{Name: "second"}}
+			},
+		},
+		{
+			name: "claim references can be removed", enableGate: true, suspended: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) { c.Resources.Claims = nil },
+		},
+		{
+			name: "claim references are immutable with gate disabled", suspended: true, wantError: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) {
+				c.Resources.Claims = []corev1.ResourceClaim{{Name: "second"}}
+			},
+		},
+		{
+			name: "requests are immutable with gate disabled", suspended: true, wantError: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) {
+				c.Resources.Requests[corev1.ResourceCPU] = resource.MustParse("2")
+			},
+		},
+		{
+			name: "resources are immutable while running", enableGate: true, wantError: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) {
+				c.Resources.Requests[corev1.ResourceCPU] = resource.MustParse("2")
+			},
+		},
+		{
+			name: "claim references are immutable while running", enableGate: true, wantError: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) {
+				c.Resources.Claims = []corev1.ResourceClaim{{Name: "second"}}
+			},
+		},
+		{
+			name: "image remains immutable", enableGate: true, suspended: true, wantError: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) { c.Image = "other:latest" },
+		},
+		{
+			name: "command remains immutable", enableGate: true, suspended: true, wantError: true,
+			mutate: func(c *corev1.Container, _ *corev1.PodSpec) { c.Command = []string{"other"} },
+		},
+		{
+			name: "pod resource claim definitions remain immutable", enableGate: true, suspended: true, wantError: true,
+			mutate: func(_ *corev1.Container, pod *corev1.PodSpec) {
+				pod.ResourceClaims[0].ResourceClaimName = ptr.To("replacement")
+			},
+		},
+	}
+	for _, containerType := range []string{"container", "initContainer"} {
+		for _, tc := range tests {
+			t.Run(containerType+"/"+tc.name, func(t *testing.T) {
+				features.SetFeatureGateDuringTest(t, features.MutablePodResourcesForSuspendedJobSets, tc.enableGate)
+				old := &jobset.JobSet{
+					ObjectMeta: metav1.ObjectMeta{Name: "js"},
+					Spec: jobset.JobSetSpec{
+						Suspend:        ptr.To(tc.suspended),
+						ReplicatedJobs: []jobset.ReplicatedJob{{Name: "rjob", Replicas: 1}},
+					},
+				}
+				pod := &old.Spec.ReplicatedJobs[0].Template.Spec.Template.Spec
+				*pod = *TestPodTemplate.Spec.DeepCopy()
+				pod.ResourceClaims = []corev1.PodResourceClaim{
+					{Name: "first", ResourceClaimName: ptr.To("first-claim")},
+					{Name: "second", ResourceClaimName: ptr.To("second-claim")},
+				}
+				container := &pod.Containers[0]
+				if containerType == "initContainer" {
+					pod.InitContainers = []corev1.Container{{Name: "init", Image: "busybox:latest"}}
+					container = &pod.InitContainers[0]
+				}
+				container.Resources = corev1.ResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")},
+					Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")},
+					Claims:   []corev1.ResourceClaim{{Name: "first"}},
+				}
+				updated := old.DeepCopy()
+				updatedPod := &updated.Spec.ReplicatedJobs[0].Template.Spec.Template.Spec
+				updatedContainer := &updatedPod.Containers[0]
+				if containerType == "initContainer" {
+					updatedContainer = &updatedPod.InitContainers[0]
+				}
+				tc.mutate(updatedContainer, updatedPod)
+				webhook := &jobSetWebhook{client: fake.NewFakeClient()}
+				_, err := webhook.ValidateUpdate(context.Background(), old, updated)
+				if tc.wantError {
+					require.True(t, apierrors.IsInvalid(err), "expected invalid update, got %v", err)
+				} else {
+					require.NoError(t, err)
+				}
+			})
+		}
+	}
+}
+
+// elasticCoordinatorReplicatedJobs returns an Indexed ReplicatedJob named
+// "workers" with the given parallelism and completions.
+func elasticCoordinatorReplicatedJobs(completions int32) []jobset.ReplicatedJob {
+	return []jobset.ReplicatedJob{{
+		Name:     "workers",
+		Replicas: 1,
+		Template: batchv1.JobTemplateSpec{
+			Spec: batchv1.JobSpec{
+				CompletionMode: ptr.To(batchv1.IndexedCompletion),
+				Parallelism:    ptr.To(completions),
+				Completions:    ptr.To(completions),
+			},
+		},
+	}}
+}
+
 func TestValidateUpdate(t *testing.T) {
 	validObjectMeta := metav1.ObjectMeta{
 		Name: "js",
@@ -4269,14 +4634,43 @@ func TestValidateUpdate(t *testing.T) {
 			},
 		}
 	}
+	// A ReplicatedJob name that fits every generated Job and Pod name, but makes
+	// the coordinator label value exceed 63 characters with coordinatorNetwork.
+	longCoordinatorRJobName := strings.Repeat("w", 28)
+	coordinatorNetwork := &jobset.Network{Subdomain: strings.Repeat("s", 30)}
+	coordinatorReplicatedJobs := []jobset.ReplicatedJob{
+		{
+			Name:     "leader",
+			Replicas: 2,
+			Template: batchv1.JobTemplateSpec{
+				Spec: batchv1.JobSpec{
+					CompletionMode: ptr.To(batchv1.IndexedCompletion),
+					Parallelism:    ptr.To[int32](2),
+					Completions:    ptr.To[int32](2),
+				},
+			},
+		},
+		{
+			Name:     longCoordinatorRJobName,
+			Replicas: 1,
+			Template: batchv1.JobTemplateSpec{
+				Spec: batchv1.JobSpec{
+					CompletionMode: ptr.To(batchv1.IndexedCompletion),
+					Parallelism:    ptr.To[int32](1),
+					Completions:    ptr.To[int32](1),
+				},
+			},
+		},
+	}
 	testCases := []struct {
-		name                        string
-		oldJs                       *jobset.JobSet
-		js                          *jobset.JobSet
-		want                        error
-		enableElasticJobSet         bool
-		enableActiveDeadlineSeconds bool
-		enableSchedulingAPI         bool
+		name                            string
+		oldJs                           *jobset.JobSet
+		js                              *jobset.JobSet
+		want                            error
+		enableElasticJobSet             bool
+		enableActiveDeadlineSeconds     bool
+		enableSchedulingAPI             bool
+		enableSuspendedResourceMutation bool
 	}{
 		{
 			name: "update suspend",
@@ -4291,6 +4685,95 @@ func TestValidateUpdate(t *testing.T) {
 				Spec: jobset.JobSetSpec{
 					Suspend:        ptr.To(true),
 					ReplicatedJobs: validReplicatedJobs,
+				},
+			},
+		},
+		{
+			name: "coordinator updated to a valid pod",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "leader", JobIndex: 0, PodIndex: 0},
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "leader", JobIndex: 1, PodIndex: 1},
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+		},
+		{
+			name: "coordinator updated to a replicated job that does not exist",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "leader", JobIndex: 0, PodIndex: 0},
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "fake-rjob", JobIndex: 0, PodIndex: 0},
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			want: errors.Join(fmt.Errorf("spec.coordinator: Invalid value: coordinator replicatedJob fake-rjob does not exist")),
+		},
+		{
+			name: "coordinator set on update with an out of range pod index",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "leader", JobIndex: 0, PodIndex: 2},
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			want: errors.Join(fmt.Errorf("spec.coordinator: Invalid value: coordinator pod index 2 is invalid for replicatedJob leader job index 0")),
+		},
+		{
+			name: "coordinator updated to a label value that is too long",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "leader", JobIndex: 0, PodIndex: 0},
+					Network:        coordinatorNetwork,
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: longCoordinatorRJobName, JobIndex: 0, PodIndex: 0},
+					Network:        coordinatorNetwork,
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			want: errors.Join(fmt.Errorf("spec.coordinator: Invalid value: must be no more than 63 bytes")),
+		},
+		{
+			name: "unchanged coordinator is not re-validated",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "fake-rjob"},
+					ReplicatedJobs: coordinatorReplicatedJobs,
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "js", Labels: map[string]string{"hello": "world"}},
+				Spec: jobset.JobSetSpec{
+					Coordinator:    &jobset.Coordinator{ReplicatedJob: "fake-rjob"},
+					ReplicatedJobs: coordinatorReplicatedJobs,
 				},
 			},
 		},
@@ -4568,6 +5051,127 @@ func TestValidateUpdate(t *testing.T) {
 			want: field.ErrorList{field.Invalid(field.NewPath("spec").Child("scheduling"), "", "field is immutable")}.ToAggregate(),
 		},
 		{
+			name: "adding exclusive-topology to a JobSet with spec.scheduling is rejected",
+			js: &jobset.JobSet{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:        "js",
+					Annotations: map[string]string{jobset.ExclusiveKey: "rack"},
+				},
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: validReplicatedJobs,
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+				},
+			},
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: validReplicatedJobs,
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+				},
+			},
+			enableSchedulingAPI: true,
+			want: field.ErrorList{field.Forbidden(
+				field.NewPath("metadata", "annotations").Key(jobset.ExclusiveKey),
+				exclusivePlacementWithSchedulingErrMsg,
+			)}.ToAggregate(),
+		},
+		{
+			name: "setting spec.scheduling while suspended is rejected with exclusive-topology",
+			js: &jobset.JobSet{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:        "js",
+					Annotations: map[string]string{jobset.ExclusiveKey: "rack"},
+				},
+				Spec: jobset.JobSetSpec{
+					Suspend:        ptr.To(true),
+					ReplicatedJobs: validReplicatedJobs,
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+				},
+			},
+			oldJs: &jobset.JobSet{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:        "js",
+					Annotations: map[string]string{jobset.ExclusiveKey: "rack"},
+				},
+				Spec: jobset.JobSetSpec{
+					Suspend:        ptr.To(true),
+					ReplicatedJobs: validReplicatedJobs,
+				},
+				Status: jobset.JobSetStatus{Conditions: []metav1.Condition{{
+					Type:   string(jobset.JobSetSuspended),
+					Status: metav1.ConditionTrue,
+				}}},
+			},
+			enableSchedulingAPI: true,
+			want: field.ErrorList{field.Forbidden(
+				field.NewPath("metadata", "annotations").Key(jobset.ExclusiveKey),
+				exclusivePlacementWithSchedulingErrMsg,
+			)}.ToAggregate(),
+		},
+		{
+			// A JobSet admitted before the combination was rejected must stay
+			// updatable, for example so it can be suspended.
+			name: "JobSet that already combines exclusive-topology with spec.scheduling can still be updated",
+			js: &jobset.JobSet{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:        "js",
+					Annotations: map[string]string{jobset.ExclusiveKey: "rack"},
+				},
+				Spec: jobset.JobSetSpec{
+					Suspend:        ptr.To(true),
+					ReplicatedJobs: validReplicatedJobs,
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+				},
+			},
+			oldJs: &jobset.JobSet{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:        "js",
+					Annotations: map[string]string{jobset.ExclusiveKey: "rack"},
+				},
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: validReplicatedJobs,
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+				},
+			},
+			enableSchedulingAPI: true,
+		},
+		{
+			// Keeping an annotation the JobSet already had does not allow adding
+			// another one.
+			name: "adding exclusive-topology to a pod template of a JobSet that already has it is rejected",
+			js: &jobset.JobSet{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:        "js",
+					Annotations: map[string]string{jobset.ExclusiveKey: "rack"},
+				},
+				Spec: jobset.JobSetSpec{
+					Suspend: ptr.To(true),
+					ReplicatedJobs: func() []jobset.ReplicatedJob {
+						rjobs := []jobset.ReplicatedJob{*validReplicatedJobs[0].DeepCopy(), *validReplicatedJobs[1].DeepCopy()}
+						rjobs[1].Template.Spec.Template.Annotations = map[string]string{jobset.ExclusiveKey: "rack"}
+						return rjobs
+					}(),
+					Scheduling: &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+				},
+			},
+			oldJs: &jobset.JobSet{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:        "js",
+					Annotations: map[string]string{jobset.ExclusiveKey: "rack"},
+				},
+				Spec: jobset.JobSetSpec{
+					Suspend:        ptr.To(true),
+					ReplicatedJobs: validReplicatedJobs,
+					Scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{}}},
+				},
+			},
+			enableSchedulingAPI: true,
+			want: field.ErrorList{field.Forbidden(
+				field.NewPath("spec", "replicatedJobs").Index(1).Child("template", "spec", "template", "metadata", "annotations").Key(jobset.ExclusiveKey),
+				exclusivePlacementWithSchedulingErrMsg,
+			)}.ToAggregate(),
+		},
+		{
 			name: "replicated job pod template can be updated for suspended jobset",
 			js: &jobset.JobSet{
 				ObjectMeta: validObjectMeta,
@@ -4791,6 +5395,353 @@ func TestValidateUpdate(t *testing.T) {
 			}.ToAggregate(),
 		},
 		{
+			name: "container resource requests/limits can be updated for suspended JobSet",
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													// Updated resource requests/limits.
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("2"),
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Suspend: ptr.To(true),
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("1"),
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			enableSuspendedResourceMutation: true,
+		},
+		{
+			name: "container resource requests/limits cannot be updated for suspended JobSet when feature gate is disabled",
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													// Updated resource requests/limits.
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("2"),
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Suspend: ptr.To(true),
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("1"),
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			want: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("replicatedJobs"), "", "field is immutable"),
+			}.ToAggregate(),
+			// enableSuspendedResourceMutation intentionally left false (default) to verify the
+			// mutation is rejected when the feature gate is disabled.
+		},
+		{
+			name: "container resource requests/limits cannot be updated for running JobSet",
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													// Updated resource requests/limits.
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("2"),
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("1"),
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			want: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("replicatedJobs"), "", "field is immutable"),
+			}.ToAggregate(),
+			enableSuspendedResourceMutation: true,
+		},
+		{
+			name: "container resource claim references can be updated for suspended JobSet when feature gate is enabled",
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("1"),
+														},
+														// Select a different claim without mutating the claim itself.
+														Claims: []corev1.ResourceClaim{
+															{Name: "new-claim"},
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Suspend: ptr.To(true),
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("1"),
+														},
+														Claims: []corev1.ResourceClaim{
+															{Name: "original-claim"},
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			enableSuspendedResourceMutation: true,
+		},
+		{
+			name: "adding a container while mutating resources for suspended JobSet is not allowed",
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("2"),
+														},
+													},
+												},
+												{
+													Name: "new-sidecar",
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Suspend: ptr.To(true),
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 2,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									Parallelism: ptr.To[int32](2),
+									Template: corev1.PodTemplateSpec{
+										Spec: corev1.PodSpec{
+											Containers: []corev1.Container{
+												{
+													Name: "c",
+													Resources: corev1.ResourceRequirements{
+														Requests: corev1.ResourceList{
+															corev1.ResourceCPU: resource.MustParse("1"),
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			want: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("replicatedJobs"), "", "field is immutable"),
+			}.ToAggregate(),
+			enableSuspendedResourceMutation: true,
+		},
+		{
 			name: "replicated job name cannot be updated",
 			js: &jobset.JobSet{
 				ObjectMeta: validObjectMeta,
@@ -4879,10 +5830,170 @@ func TestValidateUpdate(t *testing.T) {
 			enableElasticJobSet: true,
 		},
 		{
+			name: "invalid scaling of parallelism makes replicas * parallelism exceed MaxInt32",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 30000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](2),
+									Completions:    ptr.To[int32](2),
+								},
+							},
+						},
+					},
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 30000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](100000),
+									Completions:    ptr.To[int32](100000),
+								},
+							},
+						},
+					},
+				},
+			},
+			want: field.ErrorList{
+				field.Invalid(field.NewPath("spec", "replicatedJobs").Index(0).Child("template", "spec", "parallelism"), int32(100000), fmt.Sprintf("the product of replicas and parallelism must not exceed %d for replicatedJob 'test-jobset-replicated-job-0'", math.MaxInt32)),
+			}.ToAggregate(),
+			enableElasticJobSet: true,
+		},
+		{
+			name: "valid partial scale down of a ReplicatedJob that is already over MaxInt32",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 30000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](100000),
+									Completions:    ptr.To[int32](100000),
+								},
+							},
+						},
+					},
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "test-jobset-replicated-job-0",
+							Replicas: 30000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](90000),
+									Completions:    ptr.To[int32](90000),
+								},
+							},
+						},
+					},
+				},
+			},
+			enableElasticJobSet: true,
+		},
+		{
 			name:                "valid scaling of completions that keeps the coordinator pod",
 			oldJs:               elasticCoordinatorJobSet(4, 1),
 			js:                  elasticCoordinatorJobSet(2, 1),
 			enableElasticJobSet: true,
+		},
+		{
+			name: "invalid scaling makes the top-level gang pod count exceed MaxInt32",
+			// Each ReplicatedJob stays below MaxInt32 (20000 * 60000), but their sum does not.
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "rjob-a",
+							Replicas: 20000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](2),
+									Completions:    ptr.To[int32](2),
+								},
+							},
+						},
+						{
+							Name:     "rjob-b",
+							Replicas: 20000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](2),
+									Completions:    ptr.To[int32](2),
+								},
+							},
+						},
+					},
+					Scheduling: &jobset.JobSetScheduling{
+						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+						},
+					},
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "rjob-a",
+							Replicas: 20000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](60000),
+									Completions:    ptr.To[int32](60000),
+								},
+							},
+						},
+						{
+							Name:     "rjob-b",
+							Replicas: 20000,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](60000),
+									Completions:    ptr.To[int32](60000),
+								},
+							},
+						},
+					},
+					Scheduling: &jobset.JobSetScheduling{
+						SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
+							Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+						},
+					},
+				},
+			},
+			want: field.ErrorList{
+				field.Invalid(field.NewPath("spec", "replicatedJobs"), int64(2400000000), fmt.Sprintf("the total represented pod count across all replicatedJobs must not exceed %d when top-level gang scheduling is used", math.MaxInt32)),
+			}.ToAggregate(),
+			enableElasticJobSet: true,
+			enableSchedulingAPI: true,
 		},
 		{
 			name: "invalid scaling of parallelism to < 1",
@@ -5524,6 +6635,152 @@ func TestValidateUpdate(t *testing.T) {
 			},
 			enableElasticJobSet: true,
 		},
+		{
+			name: "cannot scale down when InPlaceRestart is enabled",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					FailurePolicy: &jobset.FailurePolicy{
+						RestartStrategy: jobset.InPlaceRestart,
+					},
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "workers",
+							Replicas: 1,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](4),
+									Completions:    ptr.To[int32](4),
+								},
+							},
+						},
+					},
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					FailurePolicy: &jobset.FailurePolicy{
+						RestartStrategy: jobset.InPlaceRestart,
+					},
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "workers",
+							Replicas: 1,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](2),
+									Completions:    ptr.To[int32](2),
+								},
+							},
+						},
+					},
+				},
+			},
+			want: field.ErrorList{
+				field.Forbidden(field.NewPath("spec", "replicatedJobs").Index(0).Child("template", "spec"), "Cannot mutate parallelism or completions when in-place restart is enabled"),
+			}.ToAggregate(),
+			enableElasticJobSet: true,
+		},
+		{
+			name: "cannot scale up when InPlaceRestart is enabled",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					FailurePolicy: &jobset.FailurePolicy{
+						RestartStrategy: jobset.InPlaceRestart,
+					},
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "workers",
+							Replicas: 1,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](2),
+									Completions:    ptr.To[int32](2),
+								},
+							},
+						},
+					},
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					FailurePolicy: &jobset.FailurePolicy{
+						RestartStrategy: jobset.InPlaceRestart,
+					},
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "workers",
+							Replicas: 1,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](4),
+									Completions:    ptr.To[int32](4),
+								},
+							},
+						},
+					},
+				},
+			},
+			want: field.ErrorList{
+				field.Forbidden(field.NewPath("spec", "replicatedJobs").Index(0).Child("template", "spec"), "Cannot mutate parallelism or completions when in-place restart is enabled"),
+			}.ToAggregate(),
+			enableElasticJobSet: true,
+		},
+		{
+			name: "non-scaling suspend update allowed when InPlaceRestart is enabled",
+			oldJs: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					FailurePolicy: &jobset.FailurePolicy{
+						RestartStrategy: jobset.InPlaceRestart,
+					},
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "workers",
+							Replicas: 1,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](2),
+									Completions:    ptr.To[int32](2),
+								},
+							},
+						},
+					},
+				},
+			},
+			js: &jobset.JobSet{
+				ObjectMeta: validObjectMeta,
+				Spec: jobset.JobSetSpec{
+					Suspend: ptr.To(true),
+					FailurePolicy: &jobset.FailurePolicy{
+						RestartStrategy: jobset.InPlaceRestart,
+					},
+					ReplicatedJobs: []jobset.ReplicatedJob{
+						{
+							Name:     "workers",
+							Replicas: 1,
+							Template: batchv1.JobTemplateSpec{
+								Spec: batchv1.JobSpec{
+									CompletionMode: ptr.To(batchv1.IndexedCompletion),
+									Parallelism:    ptr.To[int32](2),
+									Completions:    ptr.To[int32](2),
+								},
+							},
+						},
+					},
+				},
+			},
+			want:                nil,
+			enableElasticJobSet: true,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -5533,6 +6790,7 @@ func TestValidateUpdate(t *testing.T) {
 			features.SetFeatureGateDuringTest(t, features.ElasticJobSet, tc.enableElasticJobSet)
 			features.SetFeatureGateDuringTest(t, features.JobSetActiveDeadlineSeconds, tc.enableActiveDeadlineSeconds)
 			features.SetFeatureGateDuringTest(t, features.JobSetWorkloadAwareSchedulingAPI, tc.enableSchedulingAPI)
+			features.SetFeatureGateDuringTest(t, features.MutablePodResourcesForSuspendedJobSets, tc.enableSuspendedResourceMutation)
 			newObj := tc.js.DeepCopy()
 			oldObj := tc.oldJs.DeepCopy()
 			_, err := webhook.ValidateUpdate(context.TODO(), oldObj, newObj)
@@ -5553,6 +6811,242 @@ func TestValidateUpdate(t *testing.T) {
 			} else if err == nil && tc.want != nil {
 				t.Errorf("missing expected error: %v", tc.want)
 			}
+		})
+	}
+}
+
+func TestValidateExclusivePlacementWithScheduling(t *testing.T) {
+	basic := &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{Basic: &schedulingv1alpha3.WorkloadCompositePodGroupBasicSchedulingPolicy{}}
+	exclusive := map[string]string{jobset.ExclusiveKey: "rack"}
+	exclusiveWithNodeSelector := map[string]string{jobset.ExclusiveKey: "rack", jobset.NodeSelectorStrategyKey: "true"}
+	rjob := func(name string, jobAnnotations, podAnnotations map[string]string) jobset.ReplicatedJob {
+		return jobset.ReplicatedJob{
+			Name:     name,
+			Replicas: 2,
+			Template: batchv1.JobTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Annotations: jobAnnotations},
+				Spec: batchv1.JobSpec{
+					Parallelism: ptr.To[int32](4),
+					Template:    corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Annotations: podAnnotations}},
+				},
+			},
+		}
+	}
+	jobSetPath := field.NewPath("metadata", "annotations").Key(jobset.ExclusiveKey)
+	rjobPath := func(i int) *field.Path {
+		return field.NewPath("spec", "replicatedJobs").Index(i).Child("template", "metadata", "annotations").Key(jobset.ExclusiveKey)
+	}
+	podPath := func(i int) *field.Path {
+		return field.NewPath("spec", "replicatedJobs").Index(i).Child("template", "spec", "template", "metadata", "annotations").Key(jobset.ExclusiveKey)
+	}
+
+	testCases := []struct {
+		name                 string
+		disableSchedulingAPI bool
+		annotations          map[string]string
+		replicatedJobs       []jobset.ReplicatedJob
+		scheduling           *jobset.JobSetScheduling
+		want                 field.ErrorList
+	}{
+		{
+			name:           "no scheduling",
+			annotations:    exclusive,
+			replicatedJobs: []jobset.ReplicatedJob{rjob("workers", exclusive, exclusive)},
+		},
+		{
+			name:                 "feature gate disabled",
+			disableSchedulingAPI: true,
+			annotations:          exclusive,
+			replicatedJobs:       []jobset.ReplicatedJob{rjob("workers", nil, nil)},
+			scheduling:           &jobset.JobSetScheduling{},
+		},
+		{
+			name:           "scheduling without exclusive placement",
+			replicatedJobs: []jobset.ReplicatedJob{rjob("workers", nil, nil)},
+			scheduling:     &jobset.JobSetScheduling{},
+		},
+		{
+			name:           "JobSet annotation is reported once",
+			annotations:    exclusive,
+			replicatedJobs: []jobset.ReplicatedJob{rjob("driver", nil, nil), rjob("workers", nil, nil)},
+			scheduling:     &jobset.JobSetScheduling{},
+			want:           field.ErrorList{field.Forbidden(jobSetPath, exclusivePlacementWithSchedulingErrMsg)},
+		},
+		{
+			name:           "JobSet annotation with top-level basic",
+			annotations:    exclusive,
+			replicatedJobs: []jobset.ReplicatedJob{rjob("workers", nil, nil)},
+			scheduling:     &jobset.JobSetScheduling{SchedulingPolicy: basic},
+			want:           field.ErrorList{field.Forbidden(jobSetPath, exclusivePlacementWithSchedulingErrMsg)},
+		},
+		{
+			name:           "JobSet annotation with the node-selector strategy",
+			annotations:    exclusiveWithNodeSelector,
+			replicatedJobs: []jobset.ReplicatedJob{rjob("workers", nil, nil)},
+			scheduling:     &jobset.JobSetScheduling{},
+			want:           field.ErrorList{field.Forbidden(jobSetPath, exclusivePlacementWithSchedulingErrMsg)},
+		},
+		{
+			name:           "ReplicatedJob annotation",
+			replicatedJobs: []jobset.ReplicatedJob{rjob("driver", nil, nil), rjob("workers", exclusive, nil)},
+			scheduling: &jobset.JobSetScheduling{
+				ReplicatedJobs: []jobset.ReplicatedJobScheduling{
+					{TargetReplicatedJobs: []string{"workers"}, SchedulingPolicy: basic},
+				},
+			},
+			want: field.ErrorList{field.Forbidden(rjobPath(1), exclusivePlacementWithSchedulingErrMsg)},
+		},
+		{
+			name:           "pod template annotation",
+			replicatedJobs: []jobset.ReplicatedJob{rjob("workers", nil, exclusiveWithNodeSelector)},
+			scheduling:     &jobset.JobSetScheduling{},
+			want:           field.ErrorList{field.Forbidden(podPath(0), exclusivePlacementWithSchedulingErrMsg)},
+		},
+		{
+			name:           "every annotation is reported",
+			annotations:    exclusive,
+			replicatedJobs: []jobset.ReplicatedJob{rjob("driver", exclusive, nil), rjob("workers", nil, exclusive)},
+			scheduling:     &jobset.JobSetScheduling{},
+			want: field.ErrorList{
+				field.Forbidden(jobSetPath, exclusivePlacementWithSchedulingErrMsg),
+				field.Forbidden(rjobPath(0), exclusivePlacementWithSchedulingErrMsg),
+				field.Forbidden(podPath(1), exclusivePlacementWithSchedulingErrMsg),
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			features.SetFeatureGateDuringTest(t, features.JobSetWorkloadAwareSchedulingAPI, !tc.disableSchedulingAPI)
+			js := &jobset.JobSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "js", Annotations: tc.annotations},
+				Spec: jobset.JobSetSpec{
+					ReplicatedJobs: tc.replicatedJobs,
+					Scheduling:     tc.scheduling,
+				},
+			}
+			assert.Equal(t, tc.want, validateExclusivePlacementWithScheduling(js))
+		})
+	}
+}
+
+// The coordinator is validated from one place on update, so an update that both
+// moves the coordinator and resizes its ReplicatedJob reports the problem once.
+func TestValidateUpdateCoordinatorErrorReportedOnce(t *testing.T) {
+	features.SetFeatureGateDuringTest(t, features.ElasticJobSet, true)
+	validObjectMeta := metav1.ObjectMeta{Name: "js", Namespace: "default"}
+	oldJs := &jobset.JobSet{
+		ObjectMeta: validObjectMeta,
+		Spec: jobset.JobSetSpec{
+			Coordinator:    &jobset.Coordinator{ReplicatedJob: "workers", JobIndex: 0, PodIndex: 1},
+			ReplicatedJobs: elasticCoordinatorReplicatedJobs(4),
+		},
+	}
+	newJs := &jobset.JobSet{
+		ObjectMeta: validObjectMeta,
+		Spec: jobset.JobSetSpec{
+			Coordinator:    &jobset.Coordinator{ReplicatedJob: "workers", JobIndex: 0, PodIndex: 3},
+			ReplicatedJobs: elasticCoordinatorReplicatedJobs(2),
+		},
+	}
+	webhook := &jobSetWebhook{client: fake.NewFakeClient()}
+	_, err := webhook.ValidateUpdate(context.TODO(), oldJs, newJs)
+	var statusErr *apierrors.StatusError
+	require.ErrorAs(t, err, &statusErr)
+	causes := statusErr.ErrStatus.Details.Causes
+	require.Len(t, causes, 1, "causes: %v", causes)
+	assert.Equal(t, "spec.coordinator", causes[0].Field)
+	assert.Contains(t, causes[0].Message, "coordinator pod index 3 is invalid for replicatedJob workers job index 0")
+}
+
+// topLevelGangJobSet returns a JobSet with two Indexed ReplicatedJobs of 20000
+// replicas each, gang scheduled as a single top-level PodGroup.
+func topLevelGangJobSet(parallelism int32, minGroupCount *int32) *jobset.JobSet {
+	rJob := func(name string) jobset.ReplicatedJob {
+		return jobset.ReplicatedJob{
+			Name:     name,
+			Replicas: 20000,
+			Template: batchv1.JobTemplateSpec{
+				Spec: batchv1.JobSpec{
+					CompletionMode: ptr.To(batchv1.IndexedCompletion),
+					Parallelism:    ptr.To(parallelism),
+					Completions:    ptr.To(parallelism),
+				},
+			},
+		}
+	}
+	return &jobset.JobSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "js", Namespace: "default"},
+		Spec: jobset.JobSetSpec{
+			ReplicatedJobs: []jobset.ReplicatedJob{rJob("rjob-a"), rJob("rjob-b")},
+			Scheduling: &jobset.JobSetScheduling{
+				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
+					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: minGroupCount},
+				},
+			},
+		},
+	}
+}
+
+func TestValidateUpdateTopLevelGangPodCount(t *testing.T) {
+	const podCountMsg = "the total represented pod count across all replicatedJobs must not exceed"
+	suspend := func(js *jobset.JobSet) *jobset.JobSet {
+		js.Spec.Suspend = ptr.To(true)
+		js.Status.Conditions = []metav1.Condition{{Type: string(jobset.JobSetSuspended), Status: metav1.ConditionTrue}}
+		return js
+	}
+	testCases := []struct {
+		name          string
+		oldJs         *jobset.JobSet
+		js            *jobset.JobSet
+		wantPodCounts int
+	}{
+		{
+			name:          "scaling up over the limit is rejected",
+			oldJs:         topLevelGangJobSet(2, nil),
+			js:            topLevelGangJobSet(60000, nil),
+			wantPodCounts: 1,
+		},
+		{
+			name:  "scaling down a JobSet that is already over the limit is allowed",
+			oldJs: topLevelGangJobSet(60000, nil),
+			js:    topLevelGangJobSet(59000, nil),
+		},
+		{
+			name:  "suspending a JobSet that is already over the limit is allowed",
+			oldJs: topLevelGangJobSet(60000, nil),
+			js: func() *jobset.JobSet {
+				js := topLevelGangJobSet(60000, nil)
+				js.Spec.Suspend = ptr.To(true)
+				return js
+			}(),
+		},
+		{
+			name:          "scaling up while replacing scheduling on a suspended JobSet is reported once",
+			oldJs:         suspend(topLevelGangJobSet(2, nil)),
+			js:            suspend(topLevelGangJobSet(60000, ptr.To[int32](2))),
+			wantPodCounts: 1,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			features.SetFeatureGateDuringTest(t, features.ElasticJobSet, true)
+			features.SetFeatureGateDuringTest(t, features.JobSetWorkloadAwareSchedulingAPI, true)
+			webhook := &jobSetWebhook{client: fake.NewFakeClient()}
+			_, err := webhook.ValidateUpdate(context.TODO(), tc.oldJs, tc.js)
+			got := 0
+			if err != nil {
+				var statusErr *apierrors.StatusError
+				require.ErrorAs(t, err, &statusErr)
+				for _, cause := range statusErr.ErrStatus.Details.Causes {
+					if strings.Contains(cause.Message, podCountMsg) {
+						got++
+					} else {
+						assert.Failf(t, "unexpected cause", "%s: %s", cause.Field, cause.Message)
+					}
+				}
+			}
+			assert.Equal(t, tc.wantPodCounts, got, "pod count errors, err: %v", err)
 		})
 	}
 }

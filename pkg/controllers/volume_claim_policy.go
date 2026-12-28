@@ -13,6 +13,7 @@ import (
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
 	"sigs.k8s.io/jobset/pkg/constants"
@@ -59,7 +60,15 @@ func (r *JobSetReconciler) createPVCsIfNecessary(ctx context.Context, js *jobset
 			}
 		}
 
-		// Create PVC if it doesn't exist.
+		// Quota admission can reject a duplicate create before the API server returns AlreadyExists.
+		var existing corev1.PersistentVolumeClaim
+		if err := r.Get(ctx, client.ObjectKeyFromObject(&pvc), &existing); err == nil {
+			continue
+		} else if !apierrors.IsNotFound(err) {
+			return err
+		}
+
+		// A concurrent create or stale cache can still result in AlreadyExists.
 		if err := r.Create(ctx, &pvc); err != nil {
 			if !apierrors.IsAlreadyExists(err) {
 				r.Record.Eventf(js, nil, corev1.EventTypeWarning, constants.PVCCreationFailedReason, "Reconciling", err.Error())

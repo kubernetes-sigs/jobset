@@ -74,7 +74,7 @@ func executeFailurePolicy(ctx context.Context, js *jobset.JobSet, ownedJobs *chi
 	}
 
 	if err := applyFailurePolicyRuleAction(ctx, js, matchingFailedJob, matchingFailurePolicyRule, updateStatusOpts, failurePolicyRuleAction); err != nil {
-		log.Error(err, "applying FailurePolicyRuleAction %v", failurePolicyRuleAction)
+		log.Error(err, "applying FailurePolicyRuleAction", "action", failurePolicyRuleAction)
 		return err
 	}
 

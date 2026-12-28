@@ -472,3 +472,11 @@ func TestBuildTLSOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestDisableHTTP2(t *testing.T) {
+	c := &tls.Config{NextProtos: []string{"h2", "http/1.1"}}
+	DisableHTTP2(c)
+	if diff := cmp.Diff([]string{"http/1.1"}, c.NextProtos); diff != "" {
+		t.Errorf("Unexpected NextProtos (-want +got):\n%s", diff)
+	}
+}

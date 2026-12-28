@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -660,6 +661,8 @@ func TestLeaderPodForFollower(t *testing.T) {
 	annotations := map[string]string{jobset.ExclusiveKey: "topology.kubernetes.io/zone"}
 	leaderPod := makeTestPod("js-rjob-0-0-xyz", &ownerRef, annotations)
 	followerPod := makeTestPod("js-rjob-0-1-abc", &ownerRef, annotations)
+	succeededLeaderPod := leaderPod.DeepCopy()
+	succeededLeaderPod.Status.Phase = corev1.PodSucceeded
 
 	testCases := []struct {
 		name          string
@@ -738,6 +741,44 @@ func TestLeaderPodForFollower(t *testing.T) {
 				}(),
 			},
 			wantLeaderPod: leaderPod,
+		},
+		{
+			// The Job controller never recreates a completed index, so a succeeded
+			// leader is the only leader left for followers that are retried after it.
+			name:        "only a succeeded leader pod",
+			followerPod: followerPod,
+			existingPods: []runtime.Object{
+				succeededLeaderPod,
+			},
+			wantLeaderPod: succeededLeaderPod,
+		},
+		{
+			name:        "succeeded leader alongside failed leader pod",
+			followerPod: followerPod,
+			existingPods: []runtime.Object{
+				succeededLeaderPod,
+				func() *corev1.Pod {
+					p := leaderPod.DeepCopy()
+					p.Name = "js-rjob-0-0-failed"
+					p.Status.Phase = corev1.PodFailed
+					return p
+				}(),
+			},
+			wantLeaderPod: succeededLeaderPod,
+		},
+		{
+			name:        "succeeded leader pod is terminating",
+			followerPod: followerPod,
+			existingPods: []runtime.Object{
+				func() *corev1.Pod {
+					p := leaderPod.DeepCopy()
+					p.Status.Phase = corev1.PodSucceeded
+					p.DeletionTimestamp = ptr.To(metav1.Now())
+					p.Finalizers = []string{"batch.kubernetes.io/job-tracking"}
+					return p
+				}(),
+			},
+			wantErr: "expected 1 leader pod (js-rjob-0-0), but got 0",
 		},
 		{
 			name:        "leader and follower owned by different jobs",
@@ -947,5 +988,60 @@ func TestPodWebhook_DuplicateLeaderPods(t *testing.T) {
 	// The validation should PASS because the oldLeader (PodFailed phase) is ignored.
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
+	}
+}
+
+// TestPodWebhook_FollowerRetriedAfterLeaderSucceeded covers a follower pod that
+// the Job controller recreates after the leader (index 0) has already succeeded.
+// The follower must still get the leader's topology and be admitted, otherwise
+// the Job can never finish.
+func TestPodWebhook_FollowerRetriedAfterLeaderSucceeded(t *testing.T) {
+	topologyKey := "topology.kubernetes.io/zone"
+	ownerRef := metav1.OwnerReference{UID: types.UID("job-uid-1"), Kind: "Job", Controller: ptr.To(true)}
+	annotations := map[string]string{
+		jobset.ExclusiveKey:  topologyKey,
+		jobset.JobSetNameKey: "js",
+	}
+
+	leader := makeTestPod("js-rjob-0-0-xyz", &ownerRef, annotations)
+	leader.Annotations = map[string]string{
+		jobset.ExclusiveKey:                  topologyKey,
+		jobset.JobSetNameKey:                 "js",
+		batchv1.JobCompletionIndexAnnotation: "0",
+	}
+	leader.Spec.NodeName = "node-a"
+	leader.Status.Phase = corev1.PodSucceeded
+
+	follower := makeTestPod("js-rjob-0-1-abc", &ownerRef, annotations)
+	follower.Annotations = map[string]string{
+		jobset.ExclusiveKey:                  topologyKey,
+		jobset.JobSetNameKey:                 "js",
+		batchv1.JobCompletionIndexAnnotation: "1",
+	}
+
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{
+		Name:   "node-a",
+		Labels: map[string]string{topologyKey: "zone-a"},
+	}}
+
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("failed to add corev1 to scheme: %v", err)
+	}
+	fc := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(leader, node).
+		WithIndex(&corev1.Pod{}, controllers.PodNameKey, controllers.IndexPodName).
+		Build()
+	webhook := &podWebhook{client: fc}
+
+	if err := webhook.Default(t.Context(), follower); err != nil {
+		t.Fatalf("Default returned error: %v", err)
+	}
+	if got := follower.Spec.NodeSelector[topologyKey]; got != "zone-a" {
+		t.Fatalf("follower nodeSelector[%s] = %q, want %q", topologyKey, got, "zone-a")
+	}
+	if _, err := webhook.ValidateCreate(t.Context(), follower); err != nil {
+		t.Fatalf("ValidateCreate returned error: %v", err)
 	}
 }

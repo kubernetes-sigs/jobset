@@ -37,7 +37,7 @@ IN_PLACE_RESTART_AGENT_DOCKERFILE ?= cmd/in-place-restart-agent/Dockerfile
 # Use distroless as minimal base image to package the manager binary
 # Refer to https://github.com/GoogleContainerTools/distroless for more details
 BASE_IMAGE ?= gcr.io/distroless/static:nonroot
-BUILDER_IMAGE ?= golang:$(GO_VERSION)
+BUILDER_IMAGE ?= golang:$(word 1,$(subst ., ,$(GO_VERSION))).$(word 2,$(subst ., ,$(GO_VERSION)))
 CGO_ENABLED ?= 0
 
 ARTIFACTS ?= $(PROJECT_DIR)/bin
@@ -412,7 +412,7 @@ $(ENVTEST): $(LOCALBIN)
 GINKGO = $(shell pwd)/bin/ginkgo
 .PHONY: ginkgo
 ginkgo: ## Download ginkgo locally if necessary.
-	@GOBIN=$(PROJECT_DIR)/bin GO111MODULE=on $(GO_CMD) install github.com/onsi/ginkgo/v2/ginkgo@v2.1.4
+	@GOBIN=$(PROJECT_DIR)/bin GO111MODULE=on $(GO_CMD) install github.com/onsi/ginkgo/v2/ginkgo
 
 KIND = $(shell pwd)/bin/kind
 .PHONY: kind

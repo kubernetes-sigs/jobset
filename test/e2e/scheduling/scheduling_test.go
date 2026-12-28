@@ -110,6 +110,7 @@ var _ = ginkgo.Describe("Workload-Aware Scheduling E2E", func() {
 			g.Expect(jobList.Items).To(gomega.HaveLen(3)) // 1 driver + 2 workers
 			for _, job := range jobList.Items {
 				g.Expect(job.Annotations).To(gomega.HaveKey(controllers.SchedulingGroupTemplateNameKey))
+				g.Expect(job.Annotations).To(gomega.HaveKey(controllers.SchedulingWorkloadNameKey))
 				// Per-RJ template names include an identity hash suffix.
 				g.Expect(job.Annotations[controllers.SchedulingGroupTemplateNameKey]).To(
 					gomega.HavePrefix(job.Labels[jobset.ReplicatedJobNameKey] + "-"))

@@ -46,7 +46,7 @@ This feature is alpha and off by default, gated by two independent switches:
 - **`replicatedJobs`** lets you target one or more `ReplicatedJobs` by name with their own leaf-level policy, producing one `PodGroup` per policy entry. Every `ReplicatedJob` in the JobSet must be targeted by exactly one entry, since there's no top-level policy for an untargeted `ReplicatedJob` to fall back to. Leave the top-level `schedulingPolicy`, `schedulingConstraints`, and `disruptionMode` unset when using this model.
 - **`job`** nested inside a `replicatedJobs` entry goes one level deeper still, giving each Job *replica* of a `ReplicatedJob` its own `PodGroup` ("gang-of-gangs").
 
-Child Jobs are annotated with `scheduling.k8s.io/group-template-name` so you can trace which `PodGroupTemplate` each Job belongs to.
+Child Jobs are annotated with `scheduling.k8s.io/workload-name` and `scheduling.k8s.io/group-template-name` so you can trace which `Workload` and `PodGroupTemplate` each Job belongs to.
 
 ## Use Case: Whole-JobSet Gang Scheduling
 
@@ -117,6 +117,12 @@ Both examples require the `TopologyAwareWorkloadScheduling` feature gate; withou
 ```bash
 kubectl get podgroups -n default -l jobset.sigs.k8s.io/jobset-name=topo-training -o yaml
 ```
+
+## Exclusive Placement and Gang Scheduling
+
+The [`alpha.jobset.sigs.k8s.io/exclusive-topology`](/docs/concepts/#exclusive-job-to-topology-placement) annotation is not supported together with `spec.scheduling`, and JobSet rejects the combination at admission. For example, with the default placement strategy and a Gang policy the Job would never start: follower pods are admitted only after the leader pod is scheduled, while the gang does not schedule the leader until the followers exist.
+
+To keep each Job's pods in one topology domain under a gang, set `schedulingConstraints.topology` under a `job` entry (see the Gang-of-Gangs use case above). This requires the `TopologyAwareWorkloadScheduling` feature gate. It keeps each gang inside one domain, but unlike exclusive placement it does not keep other Jobs out of that domain.
 
 ## Use Case: Sequenced Startup
 

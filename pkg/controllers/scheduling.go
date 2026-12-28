@@ -42,6 +42,12 @@ import (
 // refers to a CompositePodGroup, not to the owning JobSet.
 const SchedulingGroupTemplateNameKey = "scheduling.k8s.io/group-template-name"
 
+// SchedulingWorkloadNameKey is the annotation set on child Jobs to name the
+// Workload that holds the template named by SchedulingGroupTemplateNameKey.
+// Kubernetes 1.38 rejects a Job that sets one of the two annotations without
+// the other.
+const SchedulingWorkloadNameKey = "scheduling.k8s.io/workload-name"
+
 // UseTopLevelGang returns true when the top-level scheduling model is used
 // (Basic, Gang, or the default Gang policy) and there are no per-ReplicatedJob
 // policy overrides.
