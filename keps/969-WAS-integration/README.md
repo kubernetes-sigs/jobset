@@ -416,13 +416,18 @@ to use resourceClaims.
 
 ### Gang of Gangs Support
 
-> This lands in Alpha 2 (1.38) behind the `JobSetGangOfGangs` gate. It extends
-> `JobSetWorkloadAwareSchedulingAPI` rather than replacing it, so the two gates are meant to be
-> enabled together: enabling `JobSetGangOfGangs` alone is rejected at startup. Both use the same
-> `spec.scheduling` fields. With `JobSetGangOfGangs` on, the controller builds the
-> CompositePodGroup tree, the Alpha rules that keep the top-level and per-ReplicatedJob models
-> apart are dropped, and the root policy defaults as described below. With it off, the two models
-> stay mutually exclusive, same as Alpha.
+> This lands in Alpha 2 (1.38) behind the `JobSetGangOfGangs` gate. `JobSetGangOfGangs` is not a
+> separate scheduling feature: it changes how `JobSetWorkloadAwareSchedulingAPI` compiles the same
+> `spec.scheduling` fields, so it has no effect on its own, and enabling it without
+> `JobSetWorkloadAwareSchedulingAPI` is rejected at startup. That leaves two valid setups:
+>
+> | Gates enabled | Result |
+> |---|---|
+> | `JobSetWorkloadAwareSchedulingAPI` | Alpha: flat `PodGroup`s, and the top-level and per-ReplicatedJob models are mutually exclusive |
+> | `JobSetWorkloadAwareSchedulingAPI` and `JobSetGangOfGangs` | Alpha 2: the CompositePodGroup tree below, the two models can be combined, and the root policy defaults as described below |
+>
+> At beta the two gates fold into one and the tree becomes the only path (see
+> [Graduation Criteria](#graduation-criteria)).
 
 At a high level, the API looks like:
 
@@ -440,8 +445,10 @@ scheduling:
       gang requirements at the job level
 ```
 
-With the `JobSetGangOfGangs` feature gate enabled and the upstream `CompositePodGroup` (CPG)
-API served, the levels above become one hierarchy instead of mutually exclusive alternatives.
+With the `JobSetGangOfGangs` feature gate enabled and the cluster serving the upstream
+`CompositePodGroup` (CPG) API, the levels above become one hierarchy instead of mutually exclusive
+alternatives. Clusters that do not serve the API are covered under **When the CompositePodGroup
+API is not served** below.
 
 **Uniform tree.** Whenever `spec.scheduling` is set and the gate is on, the controller compiles
 the JobSet into one `Workload` with the same three-level tree, regardless of which levels the
@@ -475,12 +482,19 @@ root `CompositePodGroup` is that link.
 
 | Node | Policy source | Default when unset |
 |---|---|---|
-| Root `CompositePodGroup` | top-level `schedulingPolicy` | Basic when no top-level field is set (only `replicatedJobs`, which keeps the Alpha meaning of independent groups); Gang otherwise |
+| Root `CompositePodGroup` | top-level `schedulingPolicy` | Basic when `replicatedJobs` is set and no top-level field is; Gang otherwise, including an empty `scheduling: {}` |
 | Child `CompositePodGroup`, entry without `job` | entry `schedulingPolicy`, `schedulingConstraints`, `disruptionMode` | Gang `minGroupCount` = targeted ReplicatedJobs, excluding those deferred by `DependsOn` inside the entry |
 | Leaf `PodGroup`, one per targeted ReplicatedJob | Gang when the entry is Gang, Basic otherwise | Gang `minCount` = pods of that ReplicatedJob |
 | Child `CompositePodGroup`, entry with `job` | entry `schedulingPolicy`, `schedulingConstraints`, `disruptionMode` | Gang `minGroupCount` = Job replicas |
 | Per-Job leaf `PodGroup` | `job` fields | Gang `minCount` = Job `parallelism` |
 | Group of an untargeted ReplicatedJob, and its leaf | inherit the root policy (Gang root gives a Gang group and leaf, Basic root Basic ones) | as root: Gang `minGroupCount` 1 and leaf `minCount` = pods of that ReplicatedJob |
+
+The root default keeps what each Alpha shape already means. An empty `scheduling: {}` is a gang
+of the whole JobSet in Alpha and gets a Gang root here, so it stays the shorthand for gang
+scheduling the JobSet. A JobSet that sets only `replicatedJobs` gets independent `PodGroup`s in
+Alpha, with nothing linking them, and a Basic root keeps them independent. Gang scheduling is not
+turned off: each entry still defaults to Gang. Only the new link between entries starts as Basic,
+and setting `schedulingPolicy: {gang: {}}` on the root gang-schedules the entries together.
 
 An explicit `minGroupCount` is used as given, up to the number of children of its node (see
 [Validation](#validation)). A defaulted Gang `minGroupCount` is full quorum: the number of children
@@ -507,10 +521,23 @@ controller that compiles the tree are delivered by a separate implementation cha
 under #1365. The controller compiles the tree with the upstream `workloadbuilder`. The builder's
 `NewPodGroup` only indexes top-level `PodGroupTemplates`, so leaf `PodGroup`s nested under a
 `CompositePodGroupTemplate` are built directly from their templates until the builder supports
-them; the gap will be raised upstream. If the gate is enabled on a cluster that does not serve the
-CompositePodGroup API, admission does not pre-check the API; the controller skips the
-CompositePodGroup watch so the manager stays healthy, and gang-of-gangs reconciles surface a clear
-per-JobSet error until the API is available. Enable the gate only on clusters that serve the API.
+them; the gap will be raised upstream.
+
+**When the CompositePodGroup API is not served.** In Kubernetes 1.38 the cluster serves the
+CompositePodGroup API only when the `CompositePodGroup` feature gate is enabled, together with the
+`GenericWorkload` and `TopologyAwareWorkloadScheduling` gates it depends on (all off by default),
+and the `scheduling.k8s.io/v1beta1` API group is enabled with `--runtime-config` (beta API groups
+are off by default). Enable `JobSetGangOfGangs` only on such clusters.
+
+If it is enabled on a cluster that does not serve the API, the JobSet controller does not fail.
+It checks for the API once at startup, logs that it is missing, and skips the CompositePodGroup
+watch, since a watch on a missing API fails the cache sync and would take down the manager and
+its webhooks. Every JobSet that sets `spec.scheduling` then gets a reconcile error and a warning
+event naming the missing API, and no Workload or child Jobs are created for it. JobSets without
+`spec.scheduling` are unaffected. Failing the controller instead would stop every JobSet in the
+cluster for a configuration problem that affects only the JobSets that ask for WAS. Admission
+does not reject these JobSets either, so they start once the API is enabled and the JobSet
+controller is restarted to pick it up.
 
 **Interaction with sequenced startup (`DependsOn`/`InOrder`).** The composite tree keeps per-entry
 gangs as separate children, so sequencing is expressed by `DependsOn` ordering child creation. This
@@ -1341,7 +1368,8 @@ is owned by a follow-up Kueue-side design, tracked separately in
 
 ### Graduation Criteria
 
-This feature relies on upstream feature gates (GenericWorkload and CompositePodGroup) and APIs.
+This feature relies on upstream feature gates (GenericWorkload, and for gang of gangs
+CompositePodGroup and TopologyAwareWorkloadScheduling) and APIs.
 Workload and PodGroup are beta in 1.37 while CompositePodGroups are alpha in 1.37 and beta in 1.38.
 
 Stage headers name the JobSet release; the Kubernetes version each stage needs is noted
@@ -1376,6 +1404,8 @@ alongside.
 
 #### Beta
 
+- `JobSetGangOfGangs` folds into `JobSetWorkloadAwareSchedulingAPI`, so the CompositePodGroup
+  tree is the only path. This renames the Workload and PodGroups of running JobSets on upgrade.
 - The feature gates graduate to beta (on by default) only after the upstream WAS APIs reach v1
   and every Kubernetes version JobSet supports serves them. Until then they stay alpha and off by
   default.
