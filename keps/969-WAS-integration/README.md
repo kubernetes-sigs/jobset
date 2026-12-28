@@ -483,7 +483,7 @@ root `CompositePodGroup` is that link.
 | Node | Policy source | Default when unset |
 |---|---|---|
 | Root `CompositePodGroup` | top-level `schedulingPolicy` | Basic when `replicatedJobs` is set and no top-level field is; Gang otherwise, including an empty `scheduling: {}` |
-| Child `CompositePodGroup`, entry without `job` | entry `schedulingPolicy`, `schedulingConstraints`, `disruptionMode` | Gang `minGroupCount` = targeted ReplicatedJobs, excluding those deferred by `DependsOn` inside the entry |
+| Child `CompositePodGroup`, entry without `job` | entry `schedulingPolicy`, `schedulingConstraints`, `disruptionMode` | Gang `minGroupCount` = targeted ReplicatedJobs, excluding those deferred by another targeted ReplicatedJob of the same entry |
 | Leaf `PodGroup`, one per targeted ReplicatedJob | Gang when the entry is Gang, Basic otherwise | Gang `minCount` = pods of that ReplicatedJob |
 | Child `CompositePodGroup`, entry with `job` | entry `schedulingPolicy`, `schedulingConstraints`, `disruptionMode` | Gang `minGroupCount` = Job replicas |
 | Per-Job leaf `PodGroup` | `job` fields | Gang `minCount` = Job `parallelism` |
@@ -496,12 +496,17 @@ Alpha, with nothing linking them, and a Basic root keeps them independent. Gang 
 turned off: each entry still defaults to Gang. Only the new link between entries starts as Basic,
 and setting `schedulingPolicy: {gang: {}}` on the root gang-schedules the entries together.
 
+A targeted ReplicatedJob is deferred when its Jobs are created only after another ReplicatedJob of
+the same entry is Ready: it depends on that ReplicatedJob through `DependsOn`, directly or through
+a chain (`a` → `b` → `c` defers both `b` and `c`), or it comes after it in an `InOrder`
+StartupPolicy, which follows the order of `spec.replicatedJobs`.
+
 An explicit `minGroupCount` is used as given, up to the number of children of its node (see
 [Validation](#validation)). A defaulted Gang `minGroupCount` is full quorum: the number of children
-of that node, excluding children an entry defers through `DependsOn`. With the gate on,
-`minGroupCount` on the top level and on an entry always counts child groups. With the gate off
-the same field sets the flat `PodGroup`'s pod count (Alpha behavior), so a JobSet written for one
-mode can be rejected in the other.
+of that node, minus, for an entry, the targeted ReplicatedJobs that are deferred. `minGroupCount`
+on the top level and on an entry always counts child groups, so it is accepted only with the gate
+on. With the gate off it is rejected, as in Alpha, since the flat `PodGroup`s have no child groups
+to count.
 
 **Rules the builder enforces.** `workloadbuilder.Validate`, which the webhook runs at admission,
 and the upstream Workload API require every descendant of a Gang node to be Gang, every
@@ -586,7 +591,7 @@ For a jobset, with three replicated jobs with 2 replicas each, gang of gangs cou
 (entry-level fields together with `job` are accepted only with `JobSetGangOfGangs` on):
 
 JobSet (CPG, basic, zone-level topology)
-  ReplicatedJobA (CPGA, preempt all) ReplicatedJobB(CPGB, preempt all) ReplicatedJobC (CPGB, preempt all)
+  ReplicatedJobA (CPGA, preempt all) ReplicatedJobB(CPGB, preempt all) ReplicatedJobC (CPGC, preempt all)
     Job1 (PG1, gang, rack, DRA)         Job3 (PG3, gang, rack)                  Job5 (PG5, gang, rack)
     Job2 (PG2, gang, rack, DRA)         Job4 (PG4, gang, rack)                  Job6 (PG6, gang, rack)
 
@@ -595,7 +600,7 @@ scheduling:
   schedulingPolicy:
     basic: {}
   schedulingConstraints: zone
-  disruptionMode: simple
+  disruptionMode: single
   replicatedJobs:
     - targetReplicatedJobs: [ReplicatedJobA]
       schedulingPolicy:
@@ -847,9 +852,9 @@ The validating webhook and `workloadbuilder` enforce that:
 - When only `replicatedJobs` (level 2) is set and no top-level (level 1) field
   is set, every ReplicatedJob must be targeted by exactly one `replicatedJobs`
   entry, since there is no level 1 policy for an untargeted ReplicatedJob to fall back to.
-  With `JobSetGangOfGangs` on and a top-level policy set, this rule does not apply: an
-  untargeted ReplicatedJob gets its own group under the root CompositePodGroup and schedules
-  under the top-level policy.
+  With `JobSetGangOfGangs` on, this rule does not apply: an untargeted ReplicatedJob gets its
+  own group under the root CompositePodGroup and inherits the root policy (a Basic root when
+  only `replicatedJobs` is set).
 - Per-ReplicatedJob mode produces one PodGroup per resulting template. The upstream Workload
   API caps `podGroupTemplates` at 8 per Workload, while `JobSetSpec.ReplicatedJobs` has no such
   cap; the webhook rejects a JobSet in per-ReplicatedJob mode whose resulting PodGroup count
@@ -882,10 +887,13 @@ When the feature is enabled and `spec.scheduling` is non-nil:
    own WorkloadItem and PodGroup instead of sharing one PodGroup across the whole ReplicatedJob,
    so replicas can be gang-scheduled and preempted independently and can carry per-replica
    resource claims. `job` requires `targetReplicatedJobs` to name exactly one
-   ReplicatedJob, and is mutually exclusive with the composite-level `schedulingPolicy`,
-   `schedulingConstraints`, and `disruptionMode` fields on the same entry.
-4. Each WorkloadItem is compiled with `workloadbuilder`. Because the current builder supports
-   only single-item trees, per-ReplicatedJob and per-Job templates are merged into one Workload.
+   ReplicatedJob. With the gate off it is mutually exclusive with the composite-level
+   `schedulingPolicy`, `schedulingConstraints`, and `disruptionMode` fields on the same entry;
+   with the gate on those fields configure the entry's `CompositePodGroup`.
+4. With the gate off, each WorkloadItem is compiled with `workloadbuilder`, and because the flat
+   model builds only single-item trees, per-ReplicatedJob and per-Job templates are merged into
+   one Workload. With the gate on, the whole JobSet is compiled into the one CompositePodGroup
+   tree described in [Gang of Gangs Support](#gang-of-gangs-support).
 5. The controller creates one PodGroup for each resulting template and sets the JobSet as the
    controller owner of the Workload and PodGroups.
 6. Child Jobs receive:
@@ -1030,8 +1038,8 @@ are described in [Gang of Gangs Support](#gang-of-gangs-support).
 
 A `replicatedJobs` entry may still target several ReplicatedJobs that `DependsOn` one another and
 share one Gang PodGroup. In that case the shared Gang `minCount` excludes the pods of any targeted
-ReplicatedJob that another targeted ReplicatedJob in the same entry depends on, since those Jobs
-are created only after their dependency is Ready. The dependent Job's Pods join the already-admitted
+ReplicatedJob that depends on another targeted ReplicatedJob in the same entry, since its Jobs
+are created only after that dependency is Ready. The dependent Job's Pods join the already-admitted
 PodGroup afterward; the kube-scheduler does not reserve capacity for them, so they schedule
 opportunistically into the space the gang already holds and remain Pending if none is left.
 
@@ -1082,9 +1090,12 @@ resource changes.
 With `JobSetGangOfGangs` on:
 
 - Leaf `PodGroup` `minCount` and `CompositePodGroup` `minGroupCount` are both mutable in
-  Kubernetes 1.38 (kubernetes/kubernetes#141023). A scaling change that alters a defaulted
-  `minGroupCount` is patched in place on the Workload and the `CompositePodGroup`, the same way
-  as `minCount` above. An explicit `minGroupCount` is used as given and is never patched.
+  Kubernetes 1.38 (kubernetes/kubernetes#141023). Leaf `minCount` is patched in place on scaling,
+  as above. A defaulted `minGroupCount` is the number of child groups, which changes only when
+  templates are added or removed, and that recreates the Workload (next point). No change patches
+  it in place today; the controller still patches it if the derived value ever differs, so a
+  future mutable input needs no new mechanism. An explicit `minGroupCount` is used as given and
+  is never patched.
 - `PodGroupTemplates` and `CompositePodGroupTemplates` cannot be added to or removed from a
   Workload after creation. Changing the number of Job replicas of a ReplicatedJob that uses `job`
   (one template per replica) therefore also recreates the Workload and tree.
@@ -1198,6 +1209,20 @@ controller already uses to watch Pods for in-place restart.
 In gang-of-gangs mode (`JobSetGangOfGangs` enabled), "Workload and PodGroups" above includes the
 root and child `CompositePodGroup` objects: they are created with the Workload, deleted on
 suspend, complete, or fail, and recreated on resume, with the same OwnerReference-based cleanup.
+
+**Child Jobs are recreated when their mapping changes.** In Kubernetes 1.38 a Job's
+`scheduling.k8s.io/workload-name`, `scheduling.k8s.io/group-template-name`, and
+`scheduling.k8s.io/parent-compositepodgroup` annotations cannot change after creation, and its pod
+template, which carries `schedulingGroup.podGroupName`, is immutable. When the template a Job
+maps to changes, the controller therefore deletes the active Jobs and recreates them with the new
+mapping instead of updating them. This happens:
+
+- on resume, when `spec.scheduling` was changed while suspended in a way that renames templates,
+  such as adding, removing, or reordering `replicatedJobs` entries; and
+- when the `JobSetGangOfGangs` gate is turned on or off, since the flat and tree models name their
+  templates differently. Every running JobSet with `spec.scheduling` restarts its Jobs once after
+  the controller restarts with the new gate value (a suspended JobSet does so on resume). Operators
+  should flip the gate only when such a restart is acceptable.
 
 Two lifecycle choices above are Alpha decisions with open long-term questions, raised in WG
 Workload-Aware Scheduling:
@@ -1463,8 +1488,10 @@ alongside.
   knobs for leader and workers" use case, or should upstream relax the rule?
 - **Per-Job leaves through the Job controller.** KEP-6089 recommends that a parent stamp the
   template and parent annotations on child Jobs and let the Job controller create each leaf.
-  JobSet creates the leaves itself because it creates the Jobs and the Job controller support
-  needs Kubernetes 1.38; whether to switch once that is available is open.
+  Kubernetes 1.38 supports this behind the `WorkloadWithJob` gate (beta, off by default): a Job
+  with the delegation annotations and no `schedulingGroup` gets its PodGroup from the Job
+  controller. JobSet creates the leaves itself and sets `schedulingGroup`, so it works with that
+  gate off; whether to switch once `WorkloadWithJob` is on by default is open.
 - **Delegation scope (WG Workload Aware Scheduling).** Confirm that delegation skips the flat
   `PodGroup` mode, whether it ships in this KEP or a follow-up, and whether patching existing
   runtime objects on a parent's `minCount` change should become the shared rule for Job,
