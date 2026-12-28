@@ -12,6 +12,9 @@ updates:
         patterns:
           - "k8s.io/*"
           - "sigs.k8s.io/*"
+      onsi:
+        patterns:
+          - "github.com/onsi/*"
     ignore:
       # Ignore major and minor versions for dependencies updates
       # Allow patches and security updates.
