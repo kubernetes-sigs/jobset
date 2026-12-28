@@ -53,7 +53,6 @@ class TestIoK8sApiCoreV1ISCSIVolumeSource(unittest.TestCase):
         else:
             return IoK8sApiCoreV1ISCSIVolumeSource(
                 iqn = '',
-                lun = 56,
                 target_portal = '',
         )
         """

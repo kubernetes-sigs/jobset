@@ -26,8 +26,8 @@ class IoK8sApiCoreV1ResourceClaim(BaseModel):
     """
     ResourceClaim references one entry in PodSpec.ResourceClaims.
     """ # noqa: E501
-    name: StrictStr = Field(description="Name must match the name of one entry in pod.spec.resourceClaims of the Pod where this field is used. It makes that resource available inside a container.")
-    request: Optional[StrictStr] = Field(default=None, description="Request is the name chosen for a request in the referenced claim. If empty, everything from the claim is made available, otherwise only the result of this request.")
+    name: StrictStr = Field(description="name must match the name of one entry in pod.spec.resourceClaims of the Pod where this field is used. It makes that resource available inside a container.")
+    request: Optional[StrictStr] = Field(default=None, description="request is the name chosen for a request in the referenced claim. If empty, everything from the claim is made available, otherwise only the result of this request.")
     __properties: ClassVar[List[str]] = ["name", "request"]
 
     model_config = ConfigDict(

@@ -17,17 +17,17 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from typing import Optional, Set
 from typing_extensions import Self
 
-class IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy(BaseModel):
+class IoK8sApiCoreV1CgroupOptions(BaseModel):
     """
-    WorkloadPodGroupGangSchedulingPolicy defines the parameters for gang (all-or-nothing) scheduling.
+    CgroupOptions defines options for cgroup filesystem access.
     """ # noqa: E501
-    min_count: Optional[StrictInt] = Field(default=None, description="minCount is the minimum number of pods that must be scheduled at the same time for the scheduler to admit the entire group. This field is optional. If it is not specified, the controller should inject a context-specific sane default (e.g., parallelism for a Job). If set, it must be a positive integer.", alias="minCount")
-    __properties: ClassVar[List[str]] = ["minCount"]
+    mount_mode: Optional[StrictStr] = Field(default=None, description="mountMode controls how the cgroup filesystem is mounted in the container. Valid values are \"ReadOnly\" and \"ReadWrite\". If not specified, the container runtime's default mount mode is used. The kubelet refuses to create a container with an unrecognized value. \"ReadOnly\" cannot be set when the container's privileged field is true. \"ReadWrite\" cannot be set when spec.hostNetwork is true and spec.hostUsers is false.", alias="mountMode")
+    __properties: ClassVar[List[str]] = ["mountMode"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -47,7 +47,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy(BaseModel):
 
     @classmethod
     def from_json(cls, json_str: str) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy from a JSON string"""
+        """Create an instance of IoK8sApiCoreV1CgroupOptions from a JSON string"""
         return cls.from_dict(json.loads(json_str))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -72,7 +72,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy(BaseModel):
 
     @classmethod
     def from_dict(cls, obj: Optional[Dict[str, Any]]) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy from a dict"""
+        """Create an instance of IoK8sApiCoreV1CgroupOptions from a dict"""
         if obj is None:
             return None
 
@@ -80,7 +80,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupGangSchedulingPolicy(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "minCount": obj.get("minCount")
+            "mountMode": obj.get("mountMode")
         })
         return _obj
 

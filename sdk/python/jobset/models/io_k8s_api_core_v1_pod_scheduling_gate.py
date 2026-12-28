@@ -26,7 +26,7 @@ class IoK8sApiCoreV1PodSchedulingGate(BaseModel):
     """
     PodSchedulingGate is associated to a Pod to guard its scheduling.
     """ # noqa: E501
-    name: StrictStr = Field(description="Name of the scheduling gate. Each scheduling gate must have a unique name field.")
+    name: StrictStr = Field(description="name of the scheduling gate. Each scheduling gate must have a unique name field.")
     __properties: ClassVar[List[str]] = ["name"]
 
     model_config = ConfigDict(

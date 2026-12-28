@@ -26,8 +26,8 @@ class IoK8sApiCoreV1Capabilities(BaseModel):
     """
     Adds and removes POSIX capabilities from running containers.
     """ # noqa: E501
-    add: Optional[List[StrictStr]] = Field(default=None, description="Added capabilities")
-    drop: Optional[List[StrictStr]] = Field(default=None, description="Removed capabilities")
+    add: Optional[List[StrictStr]] = Field(default=None, description="add lists the capabilities to add to the container.")
+    drop: Optional[List[StrictStr]] = Field(default=None, description="drop lists the capabilities to remove from the container.")
     __properties: ClassVar[List[str]] = ["add", "drop"]
 
     model_config = ConfigDict(

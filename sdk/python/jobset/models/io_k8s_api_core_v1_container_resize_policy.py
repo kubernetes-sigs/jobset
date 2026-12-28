@@ -26,8 +26,8 @@ class IoK8sApiCoreV1ContainerResizePolicy(BaseModel):
     """
     ContainerResizePolicy represents resource resize policy for the container.
     """ # noqa: E501
-    resource_name: StrictStr = Field(description="Name of the resource to which this resource resize policy applies. Supported values: cpu, memory.", alias="resourceName")
-    restart_policy: StrictStr = Field(description="Restart policy to apply when specified resource is resized. If not specified, it defaults to NotRequired.", alias="restartPolicy")
+    resource_name: StrictStr = Field(description="resourceName is the name of the resource to which this resource resize policy applies. Supported values: cpu, memory.", alias="resourceName")
+    restart_policy: StrictStr = Field(description="restartPolicy is the restart policy to apply when specified resource is resized. If not specified, it defaults to NotRequired.", alias="restartPolicy")
     __properties: ClassVar[List[str]] = ["resourceName", "restartPolicy"]
 
     model_config = ConfigDict(

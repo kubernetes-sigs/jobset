@@ -976,11 +976,63 @@ func validateScheduling(ctx context.Context, js *jobset.JobSet, rJobNames sets.S
 
 	usesTopLevelAPI := scheduling.SchedulingPolicy != nil || scheduling.SchedulingConstraints != nil || scheduling.DisruptionMode != nil
 
+	// Top-level scheduling and per-ReplicatedJob overrides are mutually exclusive
+	// unless the JobSetGangOfGangs gate is enabled. With the gate off there is no
+	// composite PodGroup to link the two levels, so the combination is rejected
+	// (previously a type-level CEL rule, moved here because the relaxation is
+	// gate-aware and CEL cannot read feature gates). With the gate on the
+	// combination compiles into the CompositePodGroup tree where the top-level
+	// policy is the root and each untargeted ReplicatedJob is a group under it.
+	if !features.Enabled(features.JobSetGangOfGangs) && usesTopLevelAPI && len(scheduling.ReplicatedJobs) > 0 {
+		allErrs = append(allErrs, field.Forbidden(
+			schedulingPath.Child("replicatedJobs"),
+			"cannot be set together with top-level schedulingPolicy, schedulingConstraints, or disruptionMode unless the JobSetGangOfGangs feature gate is enabled",
+		))
+	}
+
+	for _, fe := range validateSchedulingMinGroupCounts(js, schedulingPath) {
+		allErrs = append(allErrs, fe)
+	}
+
+	// Gang-of-gangs with sequenced startup deadlocks under a full-quorum Gang root.
+	// DependsOn (or an InOrder StartupPolicy) creates a targeted child's Jobs only after
+	// its dependency is satisfied, so a root Gang whose minGroupCount spans that deferred
+	// child can never reach quorum. Only two root shapes are safe: an explicit Basic root
+	// (no cross-child quorum), or a Gang root with an explicit minGroupCount (the user
+	// opting into partial quorum). Every other shape is a full-quorum Gang root and is
+	// rejected -- including a root that sets only schedulingConstraints or
+	// disruptionMode, which defaults to Gang (see compositeRootIsGang). This is the
+	// gang-of-gangs analogue of the top-level-gang + sequenced-startup rejection, enforced
+	// in the webhook because it is gate- and mode-aware.
+	if controllers.UseGangOfGangs(js) {
+		sequenced := js.Spec.StartupPolicy != nil && js.Spec.StartupPolicy.StartupPolicyOrder == jobset.InOrder
+		for i := range js.Spec.ReplicatedJobs {
+			if len(js.Spec.ReplicatedJobs[i].DependsOn) > 0 {
+				sequenced = true
+				break
+			}
+		}
+		if sequenced {
+			p := scheduling.SchedulingPolicy
+			// A JobSet that only sets replicatedJobs gets a Basic root (see
+			// compositeRootIsGang), which imposes no cross-group quorum.
+			rootIsBasic := (p != nil && p.Basic != nil) || (!usesTopLevelAPI && len(scheduling.ReplicatedJobs) > 0)
+			rootGangWithExplicitQuorum := p != nil && p.Gang != nil && p.Gang.MinGroupCount != nil
+			if !rootIsBasic && !rootGangWithExplicitQuorum {
+				allErrs = append(allErrs, field.Forbidden(
+					schedulingPath.Child("schedulingPolicy"),
+					"a full-quorum Gang root cannot be combined with sequenced startup (DependsOn or InOrder) in gang-of-gangs mode: its gang quorum could never be met while a dependent ReplicatedJob's Jobs are deferred. Use a Basic root, or set an explicit schedulingPolicy.gang.minGroupCount to opt into partial quorum",
+				))
+			}
+		}
+	}
+
 	// When only the per-ReplicatedJob API is used (no top-level scheduling
-	// fields set), every ReplicatedJob must be targeted by a replicatedJobs
-	// entry: there is no top-level policy for an untargeted ReplicatedJob to fall
-	// back to.
-	if !usesTopLevelAPI && len(scheduling.ReplicatedJobs) > 0 {
+	// fields set) and the JobSetGangOfGangs gate is off, every ReplicatedJob must
+	// be targeted by a replicatedJobs entry: there is no top-level policy for an
+	// untargeted ReplicatedJob to fall back to. With the gate on, each untargeted
+	// ReplicatedJob is a group of its own in the CompositePodGroup tree.
+	if !features.Enabled(features.JobSetGangOfGangs) && !usesTopLevelAPI && len(scheduling.ReplicatedJobs) > 0 {
 		targetedNames := sets.New[string]()
 		for _, rjPolicy := range scheduling.ReplicatedJobs {
 			targetedNames.Insert(rjPolicy.TargetReplicatedJobs...)
@@ -1014,8 +1066,12 @@ func validateScheduling(ctx context.Context, js *jobset.JobSet, rJobNames sets.S
 		allErrs = append(allErrs, fe)
 	}
 
-	// All ReplicatedJobs must have the same priorityClassName when using a single top-level PodGroup.
-	if controllers.UseTopLevelGang(js.Spec.Scheduling) && len(js.Spec.ReplicatedJobs) > 1 {
+	// Every ReplicatedJob must use the same priorityClassName. All of them
+	// compile into templates of one Workload, and upstream
+	// validateWorkloadPriority requires every template, at any depth, to share
+	// priorityClassName, priority and preemptionPolicy, so a mismatch would only
+	// surface as a failed Workload create on every reconcile.
+	if len(js.Spec.ReplicatedJobs) > 1 {
 		priorityPath := field.NewPath("spec", "replicatedJobs")
 		expected := js.Spec.ReplicatedJobs[0].Template.Spec.Template.Spec.PriorityClassName
 		for i := 1; i < len(js.Spec.ReplicatedJobs); i++ {
@@ -1024,7 +1080,7 @@ func validateScheduling(ctx context.Context, js *jobset.JobSet, rJobNames sets.S
 				allErrs = append(allErrs, field.Invalid(
 					priorityPath.Index(i).Child("template", "spec", "template", "spec", "priorityClassName"),
 					actual,
-					fmt.Sprintf("must match %q when top-level gang scheduling is used", expected),
+					fmt.Sprintf("must match %q: every ReplicatedJob of a JobSet with spec.scheduling compiles into one Workload, whose templates must share one priorityClassName", expected),
 				))
 			}
 		}
@@ -1039,11 +1095,7 @@ func validateScheduling(ctx context.Context, js *jobset.JobSet, rJobNames sets.S
 		fieldPath := field.NewPath("spec", "scheduling", "replicatedJobs").Index(i)
 		targetPath := fieldPath.Child("targetReplicatedJobs")
 
-		// validTargetIdxs holds each valid target's index in
-		// rjPolicy.TargetReplicatedJobs so errors below point at the element the
-		// user actually wrote, even when earlier elements were skipped.
 		var validTargets []string
-		var validTargetIdxs []int
 		for j, name := range rjPolicy.TargetReplicatedJobs {
 			if !rJobNames.Has(name) {
 				allErrs = append(allErrs, field.Invalid(targetPath.Index(j), name, "does not reference a valid replicatedJob name"))
@@ -1055,7 +1107,6 @@ func validateScheduling(ctx context.Context, js *jobset.JobSet, rJobNames sets.S
 			}
 			targeted.Insert(name)
 			validTargets = append(validTargets, name)
-			validTargetIdxs = append(validTargetIdxs, j)
 		}
 		if len(validTargets) == 0 {
 			continue
@@ -1073,29 +1124,17 @@ func validateScheduling(ctx context.Context, js *jobset.JobSet, rJobNames sets.S
 					"must target exactly one replicatedJob when job is set",
 				))
 			}
-			if rjPolicy.SchedulingPolicy != nil || rjPolicy.SchedulingConstraints != nil || rjPolicy.DisruptionMode != nil {
+			// With the JobSetGangOfGangs gate off there is no CompositePodGroup to hold
+			// the entry's own fields above the per-Job PodGroups. With the gate on they
+			// configure the entry's CompositePodGroup (KEP-969, Gang of Gangs Support).
+			if !features.Enabled(features.JobSetGangOfGangs) &&
+				(rjPolicy.SchedulingPolicy != nil || rjPolicy.SchedulingConstraints != nil || rjPolicy.DisruptionMode != nil) {
 				allErrs = append(allErrs, field.Invalid(
 					fieldPath.Child("job"), true,
-					"cannot be set together with schedulingPolicy, schedulingConstraints, or disruptionMode on the same replicatedJobs entry; job replaces the single shared PodGroup those fields configure with one PodGroup per Job",
+					"cannot be set together with schedulingPolicy, schedulingConstraints, or disruptionMode on the same replicatedJobs entry unless the JobSetGangOfGangs feature gate is enabled; without it there is no CompositePodGroup to hold them above the one PodGroup per Job",
 				))
 			}
-			// Per-Job PodGroups are independent of one another, so the
-			// shared-PodGroup priorityClassName check below does not apply.
 			continue
-		}
-
-		// ReplicatedJobs sharing a single PodGroup must share one priorityClassName.
-		if len(validTargets) > 1 {
-			expected := replicatedJobPriorityClassName(js, validTargets[0])
-			for j, name := range validTargets[1:] {
-				if actual := replicatedJobPriorityClassName(js, name); actual != expected {
-					allErrs = append(allErrs, field.Invalid(
-						targetPath.Index(validTargetIdxs[j+1]),
-						name,
-						fmt.Sprintf("priorityClassName %q must match %q of the other ReplicatedJobs sharing this PodGroup", actual, expected),
-					))
-				}
-			}
 		}
 	}
 
@@ -1130,6 +1169,72 @@ func topLevelGangPodCount(js *jobset.JobSet) int64 {
 		total += int64(jobsetutil.JobParallelism(&js.Spec.ReplicatedJobs[i])) * int64(js.Spec.ReplicatedJobs[i].Replicas)
 	}
 	return total
+}
+
+// validateSchedulingMinGroupCounts validates explicit CompositePodGroup gang
+// quorums (minGroupCount) in the CompositePodGroup tree (JobSetGangOfGangs on).
+// An explicit minGroupCount cannot exceed the children of its node, or the
+// group could never be admitted: the root's level-2 groups, the targeted
+// ReplicatedJobs of an entry without job, or the Jobs (replicas) of the
+// ReplicatedJob of an entry with job. Upstream cannot check this, since one
+// template can back several runtime children. The check also runs on update,
+// so a downscale below an explicit quorum is rejected.
+//
+// With the gate off there is no CompositePodGroup for minGroupCount to count,
+// and the flat PodGroups would silently ignore it, so it is rejected, as the
+// Alpha API's CEL rule did before gang of gangs.
+func validateSchedulingMinGroupCounts(js *jobset.JobSet, schedulingPath *field.Path) field.ErrorList {
+	scheduling := js.Spec.Scheduling
+	var allErrs field.ErrorList
+	minGroupCount := func(p *schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy) *int32 {
+		if p == nil || p.Gang == nil {
+			return nil
+		}
+		return p.Gang.MinGroupCount
+	}
+
+	if !controllers.UseGangOfGangs(js) {
+		const msg = "is only supported with the JobSetGangOfGangs feature gate enabled, where scheduling compiles into a CompositePodGroup tree"
+		if minGroupCount(scheduling.SchedulingPolicy) != nil {
+			allErrs = append(allErrs, field.Forbidden(schedulingPath.Child("schedulingPolicy", "gang", "minGroupCount"), msg))
+		}
+		for i := range scheduling.ReplicatedJobs {
+			if minGroupCount(scheduling.ReplicatedJobs[i].SchedulingPolicy) != nil {
+				allErrs = append(allErrs, field.Forbidden(schedulingPath.Child("replicatedJobs").Index(i).Child("schedulingPolicy", "gang", "minGroupCount"), msg))
+			}
+		}
+		return allErrs
+	}
+
+	if mgc := minGroupCount(scheduling.SchedulingPolicy); mgc != nil {
+		if groups := int32(controllers.CompositeGroupCount(js)); *mgc > groups {
+			allErrs = append(allErrs, field.Invalid(schedulingPath.Child("schedulingPolicy", "gang", "minGroupCount"), *mgc,
+				fmt.Sprintf("cannot exceed the number of groups under the root CompositePodGroup (%d): one per replicatedJobs entry and one per ReplicatedJob no entry targets", groups)))
+		}
+	}
+	for i := range scheduling.ReplicatedJobs {
+		entry := &scheduling.ReplicatedJobs[i]
+		mgc := minGroupCount(entry.SchedulingPolicy)
+		if mgc == nil {
+			continue
+		}
+		mgcPath := schedulingPath.Child("replicatedJobs").Index(i).Child("schedulingPolicy", "gang", "minGroupCount")
+		if entry.Job == nil {
+			if targets := int32(len(entry.TargetReplicatedJobs)); *mgc > targets {
+				allErrs = append(allErrs, field.Invalid(mgcPath, *mgc,
+					fmt.Sprintf("cannot exceed the number of targeted ReplicatedJobs (%d), one leaf PodGroup each", targets)))
+			}
+			continue
+		}
+		if len(entry.TargetReplicatedJobs) != 1 {
+			continue
+		}
+		if rjob := rjobByName(js, entry.TargetReplicatedJobs[0]); rjob != nil && *mgc > rjob.Replicas {
+			allErrs = append(allErrs, field.Invalid(mgcPath, *mgc,
+				fmt.Sprintf("cannot exceed the number of Jobs (replicas) of replicatedJob %q (%d)", rjob.Name, rjob.Replicas)))
+		}
+	}
+	return allErrs
 }
 
 // validateSchedulingGangMinCounts checks that an individual Job policy's
@@ -1221,16 +1326,6 @@ func rjobByName(js *jobset.JobSet, name string) *jobset.ReplicatedJob {
 		}
 	}
 	return nil
-}
-
-// replicatedJobPriorityClassName returns the priorityClassName of the named
-// ReplicatedJob's pod template.
-func replicatedJobPriorityClassName(js *jobset.JobSet, name string) string {
-	rjob := rjobByName(js, name)
-	if rjob == nil {
-		return ""
-	}
-	return rjob.Template.Spec.Template.Spec.PriorityClassName
 }
 
 // invalidError converts a list of validation errors into an

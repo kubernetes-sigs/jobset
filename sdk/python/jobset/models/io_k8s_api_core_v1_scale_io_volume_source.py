@@ -31,12 +31,12 @@ class IoK8sApiCoreV1ScaleIOVolumeSource(BaseModel):
     gateway: StrictStr = Field(description="gateway is the host address of the ScaleIO API Gateway.")
     protection_domain: Optional[StrictStr] = Field(default=None, description="protectionDomain is the name of the ScaleIO Protection Domain for the configured storage.", alias="protectionDomain")
     read_only: Optional[StrictBool] = Field(default=None, description="readOnly Defaults to false (read/write). ReadOnly here will force the ReadOnly setting in VolumeMounts.", alias="readOnly")
-    secret_ref: IoK8sApiCoreV1LocalObjectReference = Field(alias="secretRef")
+    secret_ref: Optional[IoK8sApiCoreV1LocalObjectReference] = Field(default=None, alias="secretRef")
     ssl_enabled: Optional[StrictBool] = Field(default=None, description="sslEnabled Flag enable/disable SSL communication with Gateway, default false", alias="sslEnabled")
     storage_mode: Optional[StrictStr] = Field(default=None, description="storageMode indicates whether the storage for a volume should be ThickProvisioned or ThinProvisioned. Default is ThinProvisioned.", alias="storageMode")
     storage_pool: Optional[StrictStr] = Field(default=None, description="storagePool is the ScaleIO Storage Pool associated with the protection domain.", alias="storagePool")
     system: StrictStr = Field(description="system is the name of the storage system as configured in ScaleIO.")
-    volume_name: Optional[StrictStr] = Field(default=None, description="volumeName is the name of a volume already created in the ScaleIO system that is associated with this volume source.", alias="volumeName")
+    volume_name: StrictStr = Field(description="volumeName is the name of a volume already created in the ScaleIO system that is associated with this volume source.", alias="volumeName")
     __properties: ClassVar[List[str]] = ["fsType", "gateway", "protectionDomain", "readOnly", "secretRef", "sslEnabled", "storageMode", "storagePool", "system", "volumeName"]
 
     model_config = ConfigDict(

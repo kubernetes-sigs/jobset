@@ -19,6 +19,7 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
+from jobset.models.io_k8s_api_core_v1_security_profile_oci import IoK8sApiCoreV1SecurityProfileOCI
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -27,8 +28,9 @@ class IoK8sApiCoreV1SeccompProfile(BaseModel):
     SeccompProfile defines a pod/container's seccomp profile settings. Only one profile source may be set.
     """ # noqa: E501
     localhost_profile: Optional[StrictStr] = Field(default=None, description="localhostProfile indicates a profile defined in a file on the node should be used. The profile must be preconfigured on the node to work. Must be a descending path, relative to the kubelet's configured seccomp profile location. Must be set if type is \"Localhost\". Must NOT be set for any other type.", alias="localhostProfile")
-    type: StrictStr = Field(description="type indicates which kind of seccomp profile will be applied. Valid options are:  Localhost - a profile defined in a file on the node should be used. RuntimeDefault - the container runtime default profile should be used. Unconfined - no profile should be applied.")
-    __properties: ClassVar[List[str]] = ["localhostProfile", "type"]
+    oci: Optional[IoK8sApiCoreV1SecurityProfileOCI] = None
+    type: StrictStr = Field(description="type indicates which kind of seccomp profile will be applied. Valid options are:  Localhost - a profile defined in a file on the node should be used. RuntimeDefault - the container runtime default profile should be used. Unconfined - no profile should be applied. OCI - a profile pulled from an OCI registry should be used, merged with a base profile (see oci.baseProfile). Privileged containers cannot use it, whether it is set on the container or inherited from the pod. This is an alpha value and requires enabling the SecurityProfileOCI feature gate.")
+    __properties: ClassVar[List[str]] = ["localhostProfile", "oci", "type"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -69,6 +71,9 @@ class IoK8sApiCoreV1SeccompProfile(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
+        # override the default output from pydantic by calling `to_dict()` of oci
+        if self.oci:
+            _dict['oci'] = self.oci.to_dict()
         return _dict
 
     @classmethod
@@ -82,6 +87,7 @@ class IoK8sApiCoreV1SeccompProfile(BaseModel):
 
         _obj = cls.model_validate({
             "localhostProfile": obj.get("localhostProfile"),
+            "oci": IoK8sApiCoreV1SecurityProfileOCI.from_dict(obj["oci"]) if obj.get("oci") is not None else None,
             "type": obj.get("type")
         })
         return _obj

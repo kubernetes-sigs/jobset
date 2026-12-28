@@ -19,16 +19,17 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Any, ClassVar, Dict, List, Optional
-from jobset.models.io_k8s_api_scheduling_v1alpha3_topology_constraint import IoK8sApiSchedulingV1alpha3TopologyConstraint
+from jobset.models.io_k8s_api_scheduling_v1_workload_pod_group_gang_scheduling_policy import IoK8sApiSchedulingV1WorkloadPodGroupGangSchedulingPolicy
 from typing import Optional, Set
 from typing_extensions import Self
 
-class IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingConstraints(BaseModel):
+class IoK8sApiSchedulingV1WorkloadPodGroupSchedulingPolicy(BaseModel):
     """
-    WorkloadPodGroupSchedulingConstraints defines leaf-level scheduling constraints, such as topology.
+    WorkloadPodGroupSchedulingPolicy defines the scheduling policy for a group of pods managed by a workload controller. Exactly one policy must be set.
     """ # noqa: E501
-    topology: Optional[List[IoK8sApiSchedulingV1alpha3TopologyConstraint]] = Field(default=None, description="topology specifies desired topological placements for all pods within the pod group. If unset, no topology placement is requested.")
-    __properties: ClassVar[List[str]] = ["topology"]
+    basic: Optional[Dict[str, Any]] = Field(default=None, description="WorkloadPodGroupBasicSchedulingPolicy indicates standard Kubernetes scheduling behavior.")
+    gang: Optional[IoK8sApiSchedulingV1WorkloadPodGroupGangSchedulingPolicy] = None
+    __properties: ClassVar[List[str]] = ["basic", "gang"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -48,7 +49,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingConstraints(BaseModel)
 
     @classmethod
     def from_json(cls, json_str: str) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingConstraints from a JSON string"""
+        """Create an instance of IoK8sApiSchedulingV1WorkloadPodGroupSchedulingPolicy from a JSON string"""
         return cls.from_dict(json.loads(json_str))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -69,18 +70,14 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingConstraints(BaseModel)
             exclude=excluded_fields,
             exclude_none=True,
         )
-        # override the default output from pydantic by calling `to_dict()` of each item in topology (list)
-        _items = []
-        if self.topology:
-            for _item_topology in self.topology:
-                if _item_topology:
-                    _items.append(_item_topology.to_dict())
-            _dict['topology'] = _items
+        # override the default output from pydantic by calling `to_dict()` of gang
+        if self.gang:
+            _dict['gang'] = self.gang.to_dict()
         return _dict
 
     @classmethod
     def from_dict(cls, obj: Optional[Dict[str, Any]]) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingConstraints from a dict"""
+        """Create an instance of IoK8sApiSchedulingV1WorkloadPodGroupSchedulingPolicy from a dict"""
         if obj is None:
             return None
 
@@ -88,7 +85,8 @@ class IoK8sApiSchedulingV1alpha3WorkloadPodGroupSchedulingConstraints(BaseModel)
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "topology": [IoK8sApiSchedulingV1alpha3TopologyConstraint.from_dict(_item) for _item in obj["topology"]] if obj.get("topology") is not None else None
+            "basic": obj.get("basic"),
+            "gang": IoK8sApiSchedulingV1WorkloadPodGroupGangSchedulingPolicy.from_dict(obj["gang"]) if obj.get("gang") is not None else None
         })
         return _obj
 

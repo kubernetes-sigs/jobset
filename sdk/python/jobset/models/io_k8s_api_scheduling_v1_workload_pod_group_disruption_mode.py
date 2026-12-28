@@ -17,17 +17,18 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
-from typing import Any, ClassVar, Dict, List
+from pydantic import BaseModel, ConfigDict, Field
+from typing import Any, ClassVar, Dict, List, Optional
 from typing import Optional, Set
 from typing_extensions import Self
 
-class IoK8sApiSchedulingV1alpha3TopologyConstraint(BaseModel):
+class IoK8sApiSchedulingV1WorkloadPodGroupDisruptionMode(BaseModel):
     """
-    TopologyConstraint defines a topology constraint for a PodGroup.
+    WorkloadPodGroupDisruptionMode defines how individual pods within a group can be disrupted. Exactly one mode must be set.
     """ # noqa: E501
-    key: StrictStr = Field(description="key specifies the key of the node label representing the topology domain. All pods within the PodGroup must be colocated within the same domain instance. Different PodGroups can land on different domain instances even if they derive from the same PodGroupTemplate. Examples: \"topology.kubernetes.io/rack\"")
-    __properties: ClassVar[List[str]] = ["key"]
+    all: Optional[Dict[str, Any]] = Field(default=None, description="WorkloadPodGroupAllDisruptionMode indicates that all pods in the group must be disrupted together.")
+    single: Optional[Dict[str, Any]] = Field(default=None, description="WorkloadPodGroupSingleDisruptionMode indicates that individual pods can be disrupted independently.")
+    __properties: ClassVar[List[str]] = ["all", "single"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -47,7 +48,7 @@ class IoK8sApiSchedulingV1alpha3TopologyConstraint(BaseModel):
 
     @classmethod
     def from_json(cls, json_str: str) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3TopologyConstraint from a JSON string"""
+        """Create an instance of IoK8sApiSchedulingV1WorkloadPodGroupDisruptionMode from a JSON string"""
         return cls.from_dict(json.loads(json_str))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -72,7 +73,7 @@ class IoK8sApiSchedulingV1alpha3TopologyConstraint(BaseModel):
 
     @classmethod
     def from_dict(cls, obj: Optional[Dict[str, Any]]) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3TopologyConstraint from a dict"""
+        """Create an instance of IoK8sApiSchedulingV1WorkloadPodGroupDisruptionMode from a dict"""
         if obj is None:
             return None
 
@@ -80,7 +81,8 @@ class IoK8sApiSchedulingV1alpha3TopologyConstraint(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "key": obj.get("key")
+            "all": obj.get("all"),
+            "single": obj.get("single")
         })
         return _obj
 

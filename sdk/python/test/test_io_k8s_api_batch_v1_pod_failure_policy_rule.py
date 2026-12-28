@@ -36,6 +36,7 @@ class TestIoK8sApiBatchV1PodFailurePolicyRule(unittest.TestCase):
         if include_optional:
             return IoK8sApiBatchV1PodFailurePolicyRule(
                 action = '',
+                name = '',
                 on_exit_codes = jobset.models.io/k8s/api/batch/v1/pod_failure_policy_on_exit_codes_requirement.io.k8s.api.batch.v1.PodFailurePolicyOnExitCodesRequirement(
                     container_name = '', 
                     operator = '', 

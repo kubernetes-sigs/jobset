@@ -29,7 +29,7 @@ class IoK8sApiCoreV1Lifecycle(BaseModel):
     """ # noqa: E501
     post_start: Optional[IoK8sApiCoreV1LifecycleHandler] = Field(default=None, alias="postStart")
     pre_stop: Optional[IoK8sApiCoreV1LifecycleHandler] = Field(default=None, alias="preStop")
-    stop_signal: Optional[StrictStr] = Field(default=None, description="StopSignal defines which signal will be sent to a container when it is being stopped. If not specified, the default is defined by the container runtime in use. StopSignal can only be set for Pods with a non-empty .spec.os.name", alias="stopSignal")
+    stop_signal: Optional[StrictStr] = Field(default=None, description="stopSignal defines which signal will be sent to a container when it is being stopped. If not specified, the default is defined by the container runtime in use. StopSignal can only be set for Pods with a non-empty .spec.os.name", alias="stopSignal")
     __properties: ClassVar[List[str]] = ["postStart", "preStop", "stopSignal"]
 
     model_config = ConfigDict(

@@ -17,18 +17,18 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
-from typing_extensions import Annotated
 from typing import Optional, Set
 from typing_extensions import Self
 
-class IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupGangSchedulingPolicy(BaseModel):
+class IoK8sApiCoreV1SecurityProfileOCIBase(BaseModel):
     """
-    IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupGangSchedulingPolicy
+    SecurityProfileOCIBase specifies the base profile of an OCI security profile.
     """ # noqa: E501
-    min_group_count: Optional[Annotated[int, Field(strict=True, ge=1)]] = Field(default=None, alias="minGroupCount")
-    __properties: ClassVar[List[str]] = ["minGroupCount"]
+    localhost_profile: Optional[StrictStr] = Field(default=None, description="localhostProfile indicates a base profile defined in a file on the node should be used. The profile must be preconfigured on the node to work. Must be a non-empty descending path, relative to the kubelet's configured seccomp profile location, of at most 4096 characters. Must be set if type is \"Localhost\". Must NOT be set for any other type.", alias="localhostProfile")
+    type: StrictStr = Field(description="type indicates which kind of base profile will be applied. Valid options are:  Localhost - a profile defined in a file on the node should be used. RuntimeDefault - the container runtime default profile should be used.")
+    __properties: ClassVar[List[str]] = ["localhostProfile", "type"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -48,7 +48,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupGangSchedulingPolicy(Ba
 
     @classmethod
     def from_json(cls, json_str: str) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupGangSchedulingPolicy from a JSON string"""
+        """Create an instance of IoK8sApiCoreV1SecurityProfileOCIBase from a JSON string"""
         return cls.from_dict(json.loads(json_str))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -73,7 +73,7 @@ class IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupGangSchedulingPolicy(Ba
 
     @classmethod
     def from_dict(cls, obj: Optional[Dict[str, Any]]) -> Optional[Self]:
-        """Create an instance of IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupGangSchedulingPolicy from a dict"""
+        """Create an instance of IoK8sApiCoreV1SecurityProfileOCIBase from a dict"""
         if obj is None:
             return None
 
@@ -81,7 +81,8 @@ class IoK8sApiSchedulingV1alpha3WorkloadCompositePodGroupGangSchedulingPolicy(Ba
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "minGroupCount": obj.get("minGroupCount")
+            "localhostProfile": obj.get("localhostProfile"),
+            "type": obj.get("type")
         })
         return _obj
 
