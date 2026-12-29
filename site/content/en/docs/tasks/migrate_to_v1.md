@@ -34,8 +34,8 @@ Everything else keeps its name and meaning.
 ### Replacing `startupPolicy: InOrder`
 
 `startupPolicy` was deprecated in favor of `dependsOn`. An `InOrder` JobSet starts each
-ReplicatedJob once the previous one is Ready, which is the same as every ReplicatedJob after the
-first depending on the previous one with `status: Ready`:
+ReplicatedJob once the previous one is Ready. The closest `dependsOn` setup is every ReplicatedJob
+after the first depending on the previous one with `status: Ready`:
 
 ```yaml
 # v1alpha2
@@ -62,10 +62,18 @@ spec:
     ...
 ```
 
+The two are not identical. `InOrder` waits until every earlier ReplicatedJob is Ready, while each
+`dependsOn` entry only checks the ReplicatedJob it names. For ReplicatedJobs `a`, `b` and `c`, if
+`a` and `b` are Ready and `a` then loses readiness before `c` starts, `InOrder` waits for `a`
+again, but the chain starts `c` because `b` is still Ready. If a ReplicatedJob must wait for all
+earlier ones, list each of them in its `dependsOn`.
+
 When you read an `InOrder` JobSet through `v1`, it is shown with this `dependsOn` chain. If you then
 write it back through `v1`, even to change only a label, it is stored as an `AnyOrder` JobSet with
-that `dependsOn` chain. The Jobs start in the same order, but the JobSet no longer gets the
-`StartupPolicyInProgress` and `StartupPolicyCompleted` conditions.
+that `dependsOn` chain, and the startup gating changes as described above. The controller also
+stops updating the startup conditions: it no longer adds `StartupPolicyInProgress` or
+`StartupPolicyCompleted`, and a `StartupPolicyInProgress` condition that is already set stays as it
+is, even after every ReplicatedJob has started.
 
 ## How to migrate
 
@@ -73,8 +81,11 @@ that `dependsOn` chain. The Jobs start in the same order, but the JobSet no long
    [Upgrading to a release that serves v1](/docs/installation/#upgrading-to-a-release-that-serves-v1).
 2. Update manifests to `apiVersion: jobset.x-k8s.io/v1` and apply the renames in the table above.
 3. Update clients and controllers that use the Go types to `sigs.k8s.io/jobset/api/jobset/v1`, or
-   the `v1` clientset in `sigs.k8s.io/jobset/client-go`. In the Python SDK, the `v1` models are
-   `JobsetV1JobSet` and friends, next to the existing `JobsetV1alpha2` models.
+   the `v1` clientset in `sigs.k8s.io/jobset/client-go`. Besides the renames, some Go fields are
+   now pointers: `ReplicatedJob.Replicas` and `FailurePolicy.MaxRestarts` are `*int32`, and
+   `FailurePolicy.RestartPolicy` is a pointer, so `Replicas: 2` becomes `Replicas: ptr.To[int32](2)`
+   (`k8s.io/utils/ptr`). In the Python SDK, the `v1` models are `JobsetV1JobSet` and friends, next
+   to the existing `JobsetV1alpha2` models.
 4. Watch for code that matches on the old names: the `Completed` condition, the `Completed`
    terminal state, and `replicatedJobsStatus[].succeeded`.
 

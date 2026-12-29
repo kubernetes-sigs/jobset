@@ -116,7 +116,7 @@ spec:
                     the JobSet. If defined, an annotation will be added to all Jobs and pods with
                     coordinator pod, which contains the stable network endpoint where the
                     coordinator pod can be reached.
-                    jobset.sigs.k8s.io/coordinator=<pod hostname>.<headless service>
+                    `jobset.sigs.k8s.io/coordinator=<pod hostname>.<headless service>`
                   properties:
                     jobIndex:
                       description: |-
@@ -261,7 +261,7 @@ spec:
                       description: |-
                         enableDNSHostnames allows pods to be reached via their hostnames.
                         Pods will be reachable using the fully qualified pod hostname:
-                        <jobSet.name>-<spec.replicatedJob.name>-<job-index>-<pod-index>.<subdomain>
+                        `<jobSet.name>-<spec.replicatedJob.name>-<job-index>-<pod-index>.<subdomain>`
                       type: boolean
                     publishNotReadyAddresses:
                       description: |-
@@ -335,7 +335,7 @@ spec:
                         default: 1
                         description: |-
                           replicas is the number of jobs that will be created from this ReplicatedJob's template.
-                          Jobs names will be in the format: <jobSet.name>-<spec.replicatedJob.name>-<job-index>
+                          Jobs names will be in the format: `<jobSet.name>-<spec.replicatedJob.name>-<job-index>`
                         format: int32
                         minimum: 0
                         type: integer
@@ -9729,7 +9729,7 @@ spec:
                           volumeMount in one container or initContainer in at least one ReplicatedJob template.
                           ReplicatedJob template must not have volumes with the same name as defined in this template.
                           PVC template must not have the namespace parameter.
-                          Generated PVC naming convention: <claim-name>-<jobset-name>
+                          Generated PVC naming convention: `<claim-name>-<jobset-name>`
                           Example: "model-cache-trainjob" (shared volume across all ReplicatedJobs).
                         items:
                           description: PersistentVolumeClaim is a user's request for and claim to a persistent volume
@@ -10404,7 +10404,7 @@ spec:
                     the JobSet. If defined, an annotation will be added to all Jobs and pods with
                     coordinator pod, which contains the stable network endpoint where the
                     coordinator pod can be reached.
-                    jobset.sigs.k8s.io/coordinator=<pod hostname>.<headless service>
+                    `jobset.sigs.k8s.io/coordinator=<pod hostname>.<headless service>`
                   properties:
                     jobIndex:
                       description: |-
@@ -10543,7 +10543,7 @@ spec:
                       description: |-
                         enableDNSHostnames allows pods to be reached via their hostnames.
                         Pods will be reachable using the fully qualified pod hostname:
-                        <jobSet.name>-<spec.replicatedJob.name>-<job-index>-<pod-index>.<subdomain>
+                        `<jobSet.name>-<spec.replicatedJob.name>-<job-index>-<pod-index>.<subdomain>`
                       type: boolean
                     publishNotReadyAddresses:
                       description: |-
@@ -10612,7 +10612,7 @@ spec:
                         default: 1
                         description: |-
                           replicas is the number of jobs that will be created from this ReplicatedJob's template.
-                          Jobs names will be in the format: <jobSet.name>-<spec.replicatedJob.name>-<job-index>
+                          Jobs names will be in the format: `<jobSet.name>-<spec.replicatedJob.name>-<job-index>`
                         format: int32
                         minimum: 0
                         type: integer
@@ -20025,7 +20025,7 @@ spec:
                           volumeMount in one container or initContainer in at least one ReplicatedJob template.
                           ReplicatedJob template must not have volumes with the same name as defined in this template.
                           PVC template must not have the namespace parameter.
-                          Generated PVC naming convention: <claim-name>-<jobset-name>
+                          Generated PVC naming convention: `<claim-name>-<jobset-name>`
                           Example: "model-cache-trainjob" (shared volume across all ReplicatedJobs).
                         items:
                           description: PersistentVolumeClaim is a user's request for and claim to a persistent volume

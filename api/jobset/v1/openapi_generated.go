@@ -483,7 +483,7 @@ func schema_jobset_api_jobset_v1_JobSetSpec(ref common.ReferenceCallback) common
 					},
 					"coordinator": {
 						SchemaProps: spec.SchemaProps{
-							Description: "coordinator can be used to assign a specific pod as the coordinator for the JobSet. If defined, an annotation will be added to all Jobs and pods with coordinator pod, which contains the stable network endpoint where the coordinator pod can be reached. jobset.sigs.k8s.io/coordinator=<pod hostname>.<headless service>",
+							Description: "coordinator can be used to assign a specific pod as the coordinator for the JobSet. If defined, an annotation will be added to all Jobs and pods with coordinator pod, which contains the stable network endpoint where the coordinator pod can be reached. `jobset.sigs.k8s.io/coordinator=<pod hostname>.<headless service>`",
 							Ref:         ref("sigs.k8s.io/jobset/api/jobset/v1.Coordinator"),
 						},
 					},
@@ -659,7 +659,7 @@ func schema_jobset_api_jobset_v1_Network(ref common.ReferenceCallback) common.Op
 				Properties: map[string]spec.Schema{
 					"enableDNSHostnames": {
 						SchemaProps: spec.SchemaProps{
-							Description: "enableDNSHostnames allows pods to be reached via their hostnames. Pods will be reachable using the fully qualified pod hostname: <jobSet.name>-<spec.replicatedJob.name>-<job-index>-<pod-index>.<subdomain>",
+							Description: "enableDNSHostnames allows pods to be reached via their hostnames. Pods will be reachable using the fully qualified pod hostname: `<jobSet.name>-<spec.replicatedJob.name>-<job-index>-<pod-index>.<subdomain>`",
 							Type:        []string{"boolean"},
 							Format:      "",
 						},
@@ -713,7 +713,7 @@ func schema_jobset_api_jobset_v1_ReplicatedJob(ref common.ReferenceCallback) com
 					},
 					"replicas": {
 						SchemaProps: spec.SchemaProps{
-							Description: "replicas is the number of jobs that will be created from this ReplicatedJob's template. Jobs names will be in the format: <jobSet.name>-<spec.replicatedJob.name>-<job-index>",
+							Description: "replicas is the number of jobs that will be created from this ReplicatedJob's template. Jobs names will be in the format: `<jobSet.name>-<spec.replicatedJob.name>-<job-index>`",
 							Type:        []string{"integer"},
 							Format:      "int32",
 						},
@@ -962,7 +962,7 @@ func schema_jobset_api_jobset_v1_VolumeClaimPolicy(ref common.ReferenceCallback)
 							},
 						},
 						SchemaProps: spec.SchemaProps{
-							Description: "templates is a list of shared PVC claims that ReplicatedJobs are allowed to reference. The JobSet controller is responsible for creating shared PVCs that can be mounted by multiple ReplicatedJobs. Every claim in this list must have a matching (by name) volumeMount in one container or initContainer in at least one ReplicatedJob template. ReplicatedJob template must not have volumes with the same name as defined in this template. PVC template must not have the namespace parameter. Generated PVC naming convention: <claim-name>-<jobset-name> Example: \"model-cache-trainjob\" (shared volume across all ReplicatedJobs).",
+							Description: "templates is a list of shared PVC claims that ReplicatedJobs are allowed to reference. The JobSet controller is responsible for creating shared PVCs that can be mounted by multiple ReplicatedJobs. Every claim in this list must have a matching (by name) volumeMount in one container or initContainer in at least one ReplicatedJob template. ReplicatedJob template must not have volumes with the same name as defined in this template. PVC template must not have the namespace parameter. Generated PVC naming convention: `<claim-name>-<jobset-name>` Example: \"model-cache-trainjob\" (shared volume across all ReplicatedJobs).",
 							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{

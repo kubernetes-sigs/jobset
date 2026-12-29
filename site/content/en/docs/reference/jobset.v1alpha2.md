@@ -474,7 +474,7 @@ finished with status failed.</p>
 Deprecated: StartupPolicy is deprecated, please use the DependsOn API.</p>
 </td>
 </tr>
-<tr><td><code>suspend</code> <B>[Required]</B><br/>
+<tr><td><code>suspend</code><br/>
 <code>bool</code>
 </td>
 <td>
@@ -489,7 +489,7 @@ Deprecated: StartupPolicy is deprecated, please use the DependsOn API.</p>
 the JobSet. If defined, an annotation will be added to all Jobs and pods with
 coordinator pod, which contains the stable network endpoint where the
 coordinator pod can be reached.
-jobset.sigs.k8s.io/coordinator=<!-- raw HTML omitted -->.<!-- raw HTML omitted --></p>
+<code>jobset.sigs.k8s.io/coordinator=&lt;pod hostname&gt;.&lt;headless service&gt;</code></p>
 </td>
 </tr>
 <tr><td><code>managedBy</code><br/>
@@ -687,7 +687,7 @@ start running.</p>
 <td>
    <p>enableDNSHostnames allows pods to be reached via their hostnames.
 Pods will be reachable using the fully qualified pod hostname:
-&lt;jobSet.name&gt;-&lt;spec.replicatedJob.name&gt;-<!-- raw HTML omitted -->-<!-- raw HTML omitted -->.<!-- raw HTML omitted --></p>
+<code>&lt;jobSet.name&gt;-&lt;spec.replicatedJob.name&gt;-&lt;job-index&gt;-&lt;pod-index&gt;.&lt;subdomain&gt;</code></p>
 </td>
 </tr>
 <tr><td><code>subdomain</code><br/>
@@ -765,7 +765,7 @@ for the Job name.</p>
 </td>
 <td>
    <p>replicas is the number of jobs that will be created from this ReplicatedJob's template.
-Jobs names will be in the format: &lt;jobSet.name&gt;-&lt;spec.replicatedJob.name&gt;-<!-- raw HTML omitted --></p>
+Jobs names will be in the format: <code>&lt;jobSet.name&gt;-&lt;spec.replicatedJob.name&gt;-&lt;job-index&gt;</code></p>
 </td>
 </tr>
 <tr><td><code>dependsOn</code><br/>
@@ -1046,7 +1046,7 @@ multiple ReplicatedJobs. Every claim in this list must have a matching (by name)
 volumeMount in one container or initContainer in at least one ReplicatedJob template.
 ReplicatedJob template must not have volumes with the same name as defined in this template.
 PVC template must not have the namespace parameter.
-Generated PVC naming convention: <!-- raw HTML omitted -->-<!-- raw HTML omitted -->
+Generated PVC naming convention: <code>&lt;claim-name&gt;-&lt;jobset-name&gt;</code>
 Example: &quot;model-cache-trainjob&quot; (shared volume across all ReplicatedJobs).</p>
 </td>
 </tr>

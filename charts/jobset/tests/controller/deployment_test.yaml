@@ -19,6 +19,7 @@ suite: Test controller deployment
 templates:
   - controller/deployment.yaml
   - controller/configmap.yaml
+  - crd/jobset.x-k8s.io_jobsets.yaml
 
 release:
   name: jobset
@@ -45,6 +46,12 @@ tests:
       - equal:
           path: spec.template.spec.containers[*].imagePullPolicy
           value: Always
+
+  - it: Should roll the controller Pods when the CRD changes
+    template: controller/deployment.yaml
+    asserts:
+      - exists:
+          path: spec.template.metadata.annotations["jobset.x-k8s.io/crd-hash"]
 
   - it: Should run 2 replicas by default
     template: controller/deployment.yaml

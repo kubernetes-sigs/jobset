@@ -32,7 +32,7 @@ type ReplicatedJobApplyConfiguration struct {
 	// template defines the template of the Job that will be created.
 	Template *batchv1.JobTemplateSpecApplyConfiguration `json:"template,omitempty"`
 	// replicas is the number of jobs that will be created from this ReplicatedJob's template.
-	// Jobs names will be in the format: <jobSet.name>-<spec.replicatedJob.name>-<job-index>
+	// Jobs names will be in the format: `<jobSet.name>-<spec.replicatedJob.name>-<job-index>`
 	Replicas *int32 `json:"replicas,omitempty"`
 	// dependsOn is an optional list that specifies the preceding ReplicatedJobs upon which
 	// the current ReplicatedJob depends. If specified, the ReplicatedJob will be created
