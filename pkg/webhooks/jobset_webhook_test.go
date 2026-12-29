@@ -6959,13 +6959,12 @@ func TestValidateUpdateCoordinatorErrorReportedOnce(t *testing.T) {
 	assert.Contains(t, causes[0].Message, "coordinator pod index 3 is invalid for replicatedJob workers job index 0")
 }
 
-// topLevelGangJobSet returns a JobSet with two Indexed ReplicatedJobs of 20000
-// replicas each, gang scheduled as a single top-level PodGroup.
-func topLevelGangJobSet(parallelism int32, minGroupCount *int32) *jobset.JobSet {
-	rJob := func(name string) jobset.ReplicatedJob {
+func TestValidateUpdateTopLevelGangPodCount(t *testing.T) {
+	const podCountMsg = "the total represented pod count across all replicatedJobs must not exceed"
+	rjob := func(name string, replicas, parallelism int32) jobset.ReplicatedJob {
 		return jobset.ReplicatedJob{
 			Name:     name,
-			Replicas: 20000,
+			Replicas: replicas,
 			Template: batchv1.JobTemplateSpec{
 				Spec: batchv1.JobSpec{
 					CompletionMode: ptr.To(batchv1.IndexedCompletion),
@@ -6975,57 +6974,93 @@ func topLevelGangJobSet(parallelism int32, minGroupCount *int32) *jobset.JobSet 
 			},
 		}
 	}
-	return &jobset.JobSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "js", Namespace: "default"},
-		Spec: jobset.JobSetSpec{
-			ReplicatedJobs: []jobset.ReplicatedJob{rJob("rjob-a"), rJob("rjob-b")},
-			Scheduling: &jobset.JobSetScheduling{
-				SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
-					Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{MinGroupCount: minGroupCount},
+	gangJobSet := func(rjobs ...jobset.ReplicatedJob) *jobset.JobSet {
+		return &jobset.JobSet{
+			ObjectMeta: metav1.ObjectMeta{Name: "js", Namespace: "default"},
+			Spec: jobset.JobSetSpec{
+				ReplicatedJobs: rjobs,
+				Scheduling: &jobset.JobSetScheduling{
+					SchedulingPolicy: &schedulingv1alpha3.WorkloadCompositePodGroupSchedulingPolicy{
+						Gang: &schedulingv1alpha3.WorkloadCompositePodGroupGangSchedulingPolicy{},
+					},
 				},
 			},
-		},
+		}
 	}
-}
-
-func TestValidateUpdateTopLevelGangPodCount(t *testing.T) {
-	const podCountMsg = "the total represented pod count across all replicatedJobs must not exceed"
-	suspend := func(js *jobset.JobSet) *jobset.JobSet {
+	// overLimitJobSet returns a top-level gang JobSet with 3 ReplicatedJobs of
+	// MaxInt32 replicas each, totaling (3 * MaxInt32 * parallelism) pods plus
+	// any extra ReplicatedJobs.
+	overLimitJobSet := func(parallelism int32, extra ...jobset.ReplicatedJob) *jobset.JobSet {
+		rjobs := []jobset.ReplicatedJob{
+			rjob("rjob-0", math.MaxInt32, parallelism),
+			rjob("rjob-1", math.MaxInt32, parallelism),
+			rjob("rjob-2", math.MaxInt32, parallelism),
+		}
+		return gangJobSet(append(rjobs, extra...)...)
+	}
+	// suspended marks a JobSet as already suspended so ValidateUpdate permits
+	// spec.scheduling changes.
+	suspended := func(js *jobset.JobSet) *jobset.JobSet {
 		js.Spec.Suspend = ptr.To(true)
 		js.Status.Conditions = []metav1.Condition{{Type: string(jobset.JobSetSuspended), Status: metav1.ConditionTrue}}
 		return js
 	}
 	testCases := []struct {
-		name          string
-		oldJs         *jobset.JobSet
-		js            *jobset.JobSet
-		wantPodCounts int
+		name             string
+		oldJs            *jobset.JobSet
+		js               *jobset.JobSet
+		wantPodCountErrs int
 	}{
 		{
-			name:          "scaling up over the limit is rejected",
-			oldJs:         topLevelGangJobSet(2, nil),
-			js:            topLevelGangJobSet(60000, nil),
-			wantPodCounts: 1,
+			name:             "scaling up over the limit is rejected",
+			oldJs:            gangJobSet(rjob("rjob-a", 20000, 2), rjob("rjob-b", 20000, 2)),
+			js:               gangJobSet(rjob("rjob-a", 20000, 60000), rjob("rjob-b", 20000, 60000)),
+			wantPodCountErrs: 1,
+		},
+		{
+			name:             "scaling up a JobSet that is already over the limit is rejected",
+			oldJs:            overLimitJobSet(math.MaxInt32, rjob("small", 1, 1)),
+			js:               overLimitJobSet(math.MaxInt32, rjob("small", 1, 2)),
+			wantPodCountErrs: 1,
 		},
 		{
 			name:  "scaling down a JobSet that is already over the limit is allowed",
-			oldJs: topLevelGangJobSet(60000, nil),
-			js:    topLevelGangJobSet(59000, nil),
+			oldJs: overLimitJobSet(math.MaxInt32),
+			js:    overLimitJobSet(1),
+		},
+		{
+			name:  "mixed update that lowers the net total of an over-limit JobSet is allowed",
+			oldJs: overLimitJobSet(math.MaxInt32, rjob("small", 1, 1)),
+			js:    overLimitJobSet(1, rjob("small", 1, 2)),
 		},
 		{
 			name:  "suspending a JobSet that is already over the limit is allowed",
-			oldJs: topLevelGangJobSet(60000, nil),
+			oldJs: overLimitJobSet(math.MaxInt32),
 			js: func() *jobset.JobSet {
-				js := topLevelGangJobSet(60000, nil)
+				js := overLimitJobSet(math.MaxInt32)
 				js.Spec.Suspend = ptr.To(true)
 				return js
 			}(),
 		},
 		{
-			name:          "scaling up while replacing scheduling on a suspended JobSet is reported once",
-			oldJs:         suspend(topLevelGangJobSet(2, nil)),
-			js:            suspend(topLevelGangJobSet(60000, ptr.To[int32](2))),
-			wantPodCounts: 1,
+			name:  "scaling up while replacing scheduling on a suspended JobSet is reported once",
+			oldJs: suspended(gangJobSet(rjob("rjob-a", 20000, 2), rjob("rjob-b", 20000, 2))),
+			js: func() *jobset.JobSet {
+				js := suspended(gangJobSet(rjob("rjob-a", 20000, 60000), rjob("rjob-b", 20000, 60000)))
+				js.Spec.Scheduling.SchedulingPolicy.Gang.MinGroupCount = ptr.To[int32](2)
+				return js
+			}(),
+			wantPodCountErrs: 1,
+		},
+		{
+			name: "enabling top-level gang scheduling on a suspended over-limit JobSet is rejected",
+			oldJs: func() *jobset.JobSet {
+				js := suspended(overLimitJobSet(math.MaxInt32))
+				js.Spec.Scheduling = nil
+				return js
+			}(),
+			js:               suspended(overLimitJobSet(math.MaxInt32)),
+			wantPodCountErrs: 1,
 		},
 	}
 	for _, tc := range testCases {
@@ -7046,7 +7081,7 @@ func TestValidateUpdateTopLevelGangPodCount(t *testing.T) {
 					}
 				}
 			}
-			assert.Equal(t, tc.wantPodCounts, got, "pod count errors, err: %v", err)
+			assert.Equal(t, tc.wantPodCountErrs, got, "pod count errors, err: %v", err)
 		})
 	}
 }

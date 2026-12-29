@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"reflect"
 	"regexp"
 	"slices"
@@ -458,7 +459,7 @@ func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, oldJs, newJs *jobset
 		// spec.scheduling itself changes, validateScheduling below runs the
 		// full check, so skip it here to report the problem once.
 		if reflect.DeepEqual(newJs.Spec.Scheduling, oldJs.Spec.Scheduling) &&
-			topLevelGangPodCount(newJs) > topLevelGangPodCount(oldJs) {
+			topLevelGangPodCount(newJs).Cmp(topLevelGangPodCount(oldJs)) > 0 {
 			errs = append(errs, validateTopLevelGangPodCount(newJs)...)
 		}
 	}
@@ -1112,7 +1113,7 @@ func validateTopLevelGangPodCount(js *jobset.JobSet) field.ErrorList {
 	if !controllers.UseTopLevelGang(js.Spec.Scheduling) {
 		return nil
 	}
-	if total := topLevelGangPodCount(js); total > math.MaxInt32 {
+	if total := topLevelGangPodCount(js); total.Cmp(big.NewInt(math.MaxInt32)) > 0 {
 		return field.ErrorList{field.Invalid(
 			field.NewPath("spec", "replicatedJobs"),
 			total,
@@ -1123,11 +1124,16 @@ func validateTopLevelGangPodCount(js *jobset.JobSet) field.ErrorList {
 }
 
 // topLevelGangPodCount returns the total pod count represented by all
-// ReplicatedJobs, as int64 so it cannot overflow.
-func topLevelGangPodCount(js *jobset.JobSet) int64 {
-	var total int64
+// ReplicatedJobs. It accumulates in *big.Int because summing replicas *
+// parallelism across ReplicatedJobs can overflow int64 and break update
+// comparisons or limit checks.
+func topLevelGangPodCount(js *jobset.JobSet) *big.Int {
+	total := new(big.Int)
+	var term big.Int
 	for i := range js.Spec.ReplicatedJobs {
-		total += int64(jobsetutil.JobParallelism(&js.Spec.ReplicatedJobs[i])) * int64(js.Spec.ReplicatedJobs[i].Replicas)
+		// Each factor is int32, so their product always fits in int64.
+		term.SetInt64(int64(jobsetutil.JobParallelism(&js.Spec.ReplicatedJobs[i])) * int64(js.Spec.ReplicatedJobs[i].Replicas))
+		total.Add(total, &term)
 	}
 	return total
 }
