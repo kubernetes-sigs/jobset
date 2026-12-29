@@ -27,6 +27,7 @@ import (
 
 	_ "k8s.io/code-generator"
 
+	jobsetv1 "sigs.k8s.io/jobset/api/jobset/v1"
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
 )
 
@@ -76,6 +77,9 @@ func main() {
 	}
 
 	for k, v := range jobset.GetOpenAPIDefinitions(refCallback) {
+		oAPIDefs[k] = v
+	}
+	for k, v := range jobsetv1.GetOpenAPIDefinitions(refCallback) {
 		oAPIDefs[k] = v
 	}
 

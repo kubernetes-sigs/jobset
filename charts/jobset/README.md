@@ -51,6 +51,18 @@ See [helm install](https://helm.sh/docs/helm/helm_install) for command documenta
 helm upgrade [RELEASE_NAME] charts/jobset-system [flags]
 ```
 
+The chart installs the JobSet CRD from `templates/`, so `helm upgrade` also upgrades the CRD and
+points its conversion webhook at the release. Charts before this change installed the CRD from
+`crds/`, which leaves it unowned by the release, so the first upgrade from such a chart fails with
+an `invalid ownership metadata` error. Let the release adopt the CRD once before upgrading:
+
+```shell
+kubectl label crd jobsets.jobset.x-k8s.io app.kubernetes.io/managed-by=Helm --overwrite
+kubectl annotate crd jobsets.jobset.x-k8s.io \
+  meta.helm.sh/release-name=[RELEASE_NAME] \
+  meta.helm.sh/release-namespace=[RELEASE_NAMESPACE] --overwrite
+```
+
 See [helm upgrade](https://helm.sh/docs/helm/helm_upgrade) for command documentation.
 
 ### Uninstall the chart
@@ -59,7 +71,7 @@ See [helm upgrade](https://helm.sh/docs/helm/helm_upgrade) for command documenta
 helm uninstall [RELEASE_NAME]
 ```
 
-This removes all the Kubernetes resources associated with the chart and deletes the release, except for the `crds`, those will have to be removed manually.
+This removes all the Kubernetes resources associated with the chart and deletes the release, including the JobSet CRD, which also deletes every JobSet in the cluster.
 
 See [helm uninstall](https://helm.sh/docs/helm/helm_uninstall) for command documentation.
 
@@ -74,7 +86,7 @@ See [helm uninstall](https://helm.sh/docs/helm/helm_uninstall) for command docum
 | image.pullPolicy | string | `"Always"` | Image pull policy. |
 | image.pullSecrets | list | `[]` | Image pull secrets for private image registry. |
 | image.tag | string | `"main"` |  |
-| controller.replicas | int | `1` | Replicas of the jobset controller deployment. |
+| controller.replicas | int | `2` | Replicas of the jobset controller deployment. Every JobSet request through the v1 API goes through the conversion webhook served by these Pods, so keep at least 2 so the webhook stays available while one Pod restarts. |
 | controller.leaderElection.enable | bool | `true` | Whether to enable leader election for jobset controller. |
 | controller.clientConnection.qps | int | `500` | QPS is the number of queries per second allowed for K8S api server connection. |
 | controller.clientConnection.burst | int | `500` | Burst allows extra queries to accumulate when a client is exceeding its rate. |
@@ -93,7 +105,7 @@ See [helm uninstall](https://helm.sh/docs/helm/helm_uninstall) for command docum
 | controller.podAnnotations | object | `{}` | Annotations to add to the jobset controller pods. |
 | controller.podSecurityContext | object | `{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}` | Security context of all jobset controller containers. |
 | controller.hostNetwork | bool | `false` | Run the controller/webhook Pods on the node's network namespace instead of the overlay CNI. |
-| controller.podDisruptionBudget.enabled | bool | `false` | Enable PodDisruptionBudget for the controller. |
+| controller.podDisruptionBudget.enabled | bool | `true` | Enable PodDisruptionBudget for the controller. |
 | controller.podDisruptionBudget.minAvailable | int | `1` | Minimum number of controller pods that must be available during voluntary disruptions. If maxUnavailable is set, this value is ignored. |
 | controller.podDisruptionBudget.maxUnavailable | int | `nil` | Maximum number of controller pods that can be unavailable during voluntary disruptions. Takes precedence over minAvailable if set. |
 | certManager.enable | bool | `false` | Whether to use cert-manager to generate certificates for the jobset webhook. |

@@ -1,0 +1,77 @@
+#
+# Copyright The Kubernetes Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+suite: Test JobSet CRD
+
+templates:
+  - crd/jobset.x-k8s.io_jobsets.yaml
+
+release:
+  name: jobset
+  namespace: jobset-system
+
+tests:
+  - it: Should create the JobSet CRD
+    asserts:
+      - containsDocument:
+          apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          name: jobsets.jobset.x-k8s.io
+
+  - it: Should point the conversion webhook at the release's webhook service
+    release:
+      name: my-release
+      namespace: my-namespace
+    asserts:
+      - equal:
+          path: spec.conversion.strategy
+          value: Webhook
+      - equal:
+          path: spec.conversion.webhook.clientConfig.service
+          value:
+            name: my-release-jobset-webhook-service
+            namespace: my-namespace
+            path: /convert
+      - equal:
+          path: spec.conversion.webhook.conversionReviewVersions
+          value:
+            - v1
+
+  - it: Should serve v1 and keep v1alpha2 as the storage version
+    asserts:
+      - equal:
+          path: spec.versions[?(@.name == "v1")].served
+          value: true
+      - equal:
+          path: spec.versions[?(@.name == "v1")].storage
+          value: false
+      - equal:
+          path: spec.versions[?(@.name == "v1alpha2")].storage
+          value: true
+
+  - it: Should not inject the cert-manager CA by default
+    asserts:
+      - notExists:
+          path: metadata.annotations["cert-manager.io/inject-ca-from"]
+
+  - it: Should inject the cert-manager CA when cert-manager is enabled
+    set:
+      certManager:
+        enable: true
+    asserts:
+      - equal:
+          path: metadata.annotations["cert-manager.io/inject-ca-from"]
+          value: jobset-system/jobset-cert

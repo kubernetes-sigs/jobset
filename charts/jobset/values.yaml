@@ -31,8 +31,10 @@ image:
   # - name: <secret-name>
   tag: main
 controller:
-  # -- Replicas of the jobset controller deployment.
-  replicas: 1
+  # -- Replicas of the jobset controller deployment. Every JobSet request through
+  # the v1 API goes through the conversion webhook served by these Pods, so keep
+  # at least 2 so the webhook stays available while one Pod restarts.
+  replicas: 2
   leaderElection:
     # -- Whether to enable leader election for jobset controller.
     enable: true
@@ -92,7 +94,7 @@ controller:
   hostNetwork: false
   podDisruptionBudget:
     # -- Enable PodDisruptionBudget for the controller.
-    enabled: false
+    enabled: true
     # -- (int) Minimum number of controller pods that must be available during voluntary disruptions.
     # If maxUnavailable is set, this value is ignored.
     minAvailable: 1

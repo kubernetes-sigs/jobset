@@ -24,7 +24,18 @@ release:
   namespace: jobset-system
 
 tests:
-  - it: Should not create PodDisruptionBudget by default
+  - it: Should create PodDisruptionBudget by default
+    asserts:
+      - containsDocument:
+          apiVersion: policy/v1
+          kind: PodDisruptionBudget
+          name: jobset-controller-pdb
+
+  - it: Should not create PodDisruptionBudget when disabled
+    set:
+      controller:
+        podDisruptionBudget:
+          enabled: false
     asserts:
       - hasDocuments:
           count: 0

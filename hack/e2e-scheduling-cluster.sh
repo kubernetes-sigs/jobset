@@ -127,7 +127,7 @@ function verify_scheduling_apis {
 function collect_scheduling_logs {
     mkdir -p "$ARTIFACTS"
     echo "==> Collecting logs..."
-    kubectl logs -n "$NAMESPACE" deployment/jobset-controller-manager > "$ARTIFACTS/was-controller-manager.log" 2>&1 || true
+    kubectl logs -n "$NAMESPACE" -l control-plane=controller-manager -c manager --prefix --tail=-1 > "$ARTIFACTS/was-controller-manager.log" 2>&1 || true
     kubectl describe pods -n "$NAMESPACE" > "$ARTIFACTS/was-system-pods.log" 2>&1 || true
     $KIND export logs "$ARTIFACTS/was-kind-logs" --name "$KIND_CLUSTER_NAME" 2>/dev/null || true
 }

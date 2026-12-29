@@ -1,0 +1,83 @@
+---
+title: "Migrating to the v1 API"
+linktitle: "Migrating to v1"
+weight: 40
+date: 2026-12-29
+description: >
+    Moving JobSets from jobset.x-k8s.io/v1alpha2 to jobset.x-k8s.io/v1
+no_list: true
+---
+
+JobSet serves two API versions: `jobset.x-k8s.io/v1` and `jobset.x-k8s.io/v1alpha2`. Both read
+and write the same objects, so a JobSet created through one version can be read and updated
+through the other. `v1alpha2` is still the storage version, and the JobSet controller converts
+between the two through its conversion webhook.
+
+`kubectl` uses the newest served version, so `kubectl get jobsets` now returns `v1` objects.
+Clients that ask for `v1alpha2`, such as controllers built against the `v1alpha2` Go types, keep
+working unchanged.
+
+## What changes in v1
+
+| v1alpha2 | v1 |
+|---|---|
+| `spec.startupPolicy.startupPolicyOrder: InOrder` | Removed. Use `dependsOn` on each ReplicatedJob instead (see below). |
+| `spec.failurePolicy.restartStrategy` | `spec.failurePolicy.restartPolicy`, with the same values. |
+| `spec.failurePolicy.maxRestarts` | Same field, now defaults to `0` when unset. |
+| `spec.replicatedJobs` optional | Required, with at least one entry. |
+| `status.replicatedJobsStatus[].succeeded` | `status.replicatedJobsStatus[].complete` |
+| Condition type `Completed` and `status.terminalState: Completed` | `Complete` |
+| Names without a length limit in the schema | `maxLength` in the schema: 63 for `managedBy`, `network.subdomain`, ReplicatedJob names, `groupName` and every reference to a ReplicatedJob name, and 128 for failure policy rule names. The webhook already enforced these limits. |
+
+Everything else keeps its name and meaning.
+
+### Replacing `startupPolicy: InOrder`
+
+`startupPolicy` was deprecated in favor of `dependsOn`. An `InOrder` JobSet starts each
+ReplicatedJob once the previous one is Ready, which is the same as every ReplicatedJob after the
+first depending on the previous one with `status: Ready`:
+
+```yaml
+# v1alpha2
+spec:
+  startupPolicy:
+    startupPolicyOrder: InOrder
+  replicatedJobs:
+  - name: leader
+    ...
+  - name: workers
+    ...
+```
+
+```yaml
+# v1
+spec:
+  replicatedJobs:
+  - name: leader
+    ...
+  - name: workers
+    dependsOn:
+    - name: leader
+      status: Ready
+    ...
+```
+
+When you read an `InOrder` JobSet through `v1`, it is shown with this `dependsOn` chain. If you then
+write it back through `v1`, even to change only a label, it is stored as an `AnyOrder` JobSet with
+that `dependsOn` chain. The Jobs start in the same order, but the JobSet no longer gets the
+`StartupPolicyInProgress` and `StartupPolicyCompleted` conditions.
+
+## How to migrate
+
+1. Upgrade JobSet to a release that serves `v1`. See
+   [Upgrading to a release that serves v1](/docs/installation/#upgrading-to-a-release-that-serves-v1).
+2. Update manifests to `apiVersion: jobset.x-k8s.io/v1` and apply the renames in the table above.
+3. Update clients and controllers that use the Go types to `sigs.k8s.io/jobset/api/jobset/v1`, or
+   the `v1` clientset in `sigs.k8s.io/jobset/client-go`. In the Python SDK, the `v1` models are
+   `JobsetV1JobSet` and friends, next to the existing `JobsetV1alpha2` models.
+4. Watch for code that matches on the old names: the `Completed` condition, the `Completed`
+   terminal state, and `replicatedJobsStatus[].succeeded`.
+
+You do not need to migrate stored objects. They stay in `v1alpha2` until a later release switches
+the storage version to `v1`, and `v1alpha2` keeps being served until then, following the
+Kubernetes deprecation policy.

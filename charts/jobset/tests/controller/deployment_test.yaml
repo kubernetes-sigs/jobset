@@ -46,6 +46,13 @@ tests:
           path: spec.template.spec.containers[*].imagePullPolicy
           value: Always
 
+  - it: Should run 2 replicas by default
+    template: controller/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+
   - it: Should set replicas if `controller.replicas` is set
     set:
       controller:

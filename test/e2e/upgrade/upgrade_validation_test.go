@@ -14,7 +14,6 @@ limitations under the License.
 package upgrade
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2"
@@ -96,18 +95,20 @@ var _ = ginkgo.Describe("Upgrade Validation", ginkgo.Ordered, func() {
 		}, timeout, interval).Should(gomega.Succeed())
 	})
 
-	ginkgo.It("should keep v1alpha2 as the served storage version", func() {
+	ginkgo.It("should serve v1 and keep v1alpha2 as the storage version", func() {
 		crd := &apiextensionsv1.CustomResourceDefinition{}
 		gomega.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: jobSetCRDName}, crd)).To(gomega.Succeed())
-		var v1alpha2 *apiextensionsv1.CustomResourceDefinitionVersion
-		for i := range crd.Spec.Versions {
-			if crd.Spec.Versions[i].Name == jobset.GroupVersion.Version {
-				v1alpha2 = &crd.Spec.Versions[i]
-			}
+		versions := map[string]apiextensionsv1.CustomResourceDefinitionVersion{}
+		for _, v := range crd.Spec.Versions {
+			versions[v.Name] = v
 		}
-		gomega.Expect(v1alpha2).NotTo(gomega.BeNil())
-		gomega.Expect(v1alpha2.Served).To(gomega.BeTrue())
-		gomega.Expect(v1alpha2.Storage).To(gomega.BeTrue())
+		gomega.Expect(versions).To(gomega.HaveKey(jobset.GroupVersion.Version))
+		gomega.Expect(versions).To(gomega.HaveKey(jobsetv1.GroupVersion.Version))
+		gomega.Expect(versions[jobset.GroupVersion.Version].Served).To(gomega.BeTrue())
+		gomega.Expect(versions[jobset.GroupVersion.Version].Storage).To(gomega.BeTrue())
+		gomega.Expect(versions[jobsetv1.GroupVersion.Version].Served).To(gomega.BeTrue())
+		gomega.Expect(versions[jobsetv1.GroupVersion.Version].Storage).To(gomega.BeFalse())
+		gomega.Expect(crd.Status.StoredVersions).To(gomega.Equal([]string{jobset.GroupVersion.Version}))
 	})
 
 	ginkgo.It("should read pre-existing JobSets without x509 errors", func() {
@@ -188,16 +189,10 @@ var _ = ginkgo.Describe("Upgrade Validation", ginkgo.Ordered, func() {
 		util.JobSetCompleted(ctx, k8sClient, js, timeout)
 	})
 
-	// v1 ships unserved, so the API server never calls the conversion webhook
-	// on a real upgrade yet. Serving v1 here exercises the conversion webhook
-	// through the CA injected on the upgraded cluster, against JobSets stored
-	// by the old release.
-	ginkgo.When("v1 is served", ginkgo.Ordered, func() {
-		ginkgo.BeforeAll(func() {
-			setV1Served(true)
-			ginkgo.DeferCleanup(func() { setV1Served(false) })
-		})
-
+	// The upgraded CRD serves v1, so these reads and writes go through the
+	// conversion webhook, with the CA injected on the upgraded cluster, against
+	// JobSets stored by the old release.
+	ginkgo.When("reading and writing through v1", func() {
 		ginkgo.It("should read JobSets created before the upgrade as v1", func() {
 			gomega.Eventually(func(g gomega.Gomega) {
 				jsList := &jobsetv1.JobSetList{}
@@ -238,22 +233,4 @@ func newTestJobSet(name string) *jobset.JobSet {
 			Replicas(2).
 			Obj()).
 		Obj()
-}
-
-// setV1Served flips whether the JobSet CRD serves v1.
-func setV1Served(served bool) {
-	ginkgo.By(fmt.Sprintf("Setting v1 served to %t", served))
-	gomega.Eventually(func(g gomega.Gomega) {
-		crd := &apiextensionsv1.CustomResourceDefinition{}
-		g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: jobSetCRDName}, crd)).To(gomega.Succeed())
-		found := false
-		for i := range crd.Spec.Versions {
-			if crd.Spec.Versions[i].Name == jobsetv1.GroupVersion.Version {
-				crd.Spec.Versions[i].Served = served
-				found = true
-			}
-		}
-		g.Expect(found).To(gomega.BeTrue(), "CRD has no v1 version")
-		g.Expect(k8sClient.Update(ctx, crd)).To(gomega.Succeed())
-	}, timeout, interval).Should(gomega.Succeed())
 }

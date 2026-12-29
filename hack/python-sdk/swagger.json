@@ -41,7 +41,7 @@
           "type": "array",
           "maxItems": 1,
           "items": {
-            "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.2/api/openapi-spec/swagger.json#/definitions/io.k8s.api.scheduling.v1alpha3.TopologyConstraint"
+            "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.api.scheduling.v1alpha3.TopologyConstraint"
           }
         }
       }
@@ -59,6 +59,555 @@
     },
     "io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupSingleDisruptionMode": {
       "type": "object"
+    },
+    "jobset.v1.Coordinator": {
+      "description": "Coordinator defines which pod can be marked as the coordinator for the JobSet workload.",
+      "type": "object",
+      "required": [
+        "replicatedJob"
+      ],
+      "properties": {
+        "jobIndex": {
+          "description": "jobIndex is the index of Job which contains the coordinator pod (i.e., for a ReplicatedJob with N replicas, there are Job indexes 0 to N-1).",
+          "type": "integer",
+          "format": "int32"
+        },
+        "podIndex": {
+          "description": "podIndex is the Job completion index of the coordinator pod.",
+          "type": "integer",
+          "format": "int32"
+        },
+        "replicatedJob": {
+          "description": "replicatedJob is the name of the ReplicatedJob which contains the coordinator pod.",
+          "type": "string"
+        }
+      }
+    },
+    "jobset.v1.DependsOn": {
+      "description": "DependsOn defines the dependency on the previous ReplicatedJob status.",
+      "type": "object",
+      "required": [
+        "name",
+        "status"
+      ],
+      "properties": {
+        "name": {
+          "description": "name of the previous ReplicatedJob.",
+          "type": "string"
+        },
+        "status": {
+          "description": "status defines the condition for the ReplicatedJob. Only Ready or Complete status can be set.",
+          "type": "string"
+        }
+      }
+    },
+    "jobset.v1.FailurePolicy": {
+      "type": "object",
+      "properties": {
+        "maxRestarts": {
+          "description": "maxRestarts defines the limit on the number of JobSet restarts. If the restart strategy \"InPlaceRestart\" is used, this field also defines the limit on the number of container restarts of any child container. This is required to handle the edge case in which a container keeps failing too fast to complete a JobSet restart. Defaults to 0.",
+          "type": "integer",
+          "format": "int32"
+        },
+        "restartPolicy": {
+          "description": "restartPolicy defines the policy to use when restarting the JobSet. Defaults to Recreate.",
+          "type": "string"
+        },
+        "rules": {
+          "description": "rules is a list of failure policy rules for this JobSet. For a given Job failure, the rules will be evaluated in order, and only the first matching rule will be executed. If no matching rule is found, the RestartJobSet action is applied.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/jobset.v1.FailurePolicyRule"
+          }
+        }
+      }
+    },
+    "jobset.v1.FailurePolicyRule": {
+      "description": "FailurePolicyRule defines a FailurePolicyAction to be executed if a child job fails due to a reason listed in OnJobFailureReasons and a message pattern listed in OnJobFailureMessagePatterns. The rule must match both the job failure reason and the job failure message. The rules are evaluated in order and the first matching rule is executed.",
+      "type": "object",
+      "required": [
+        "name",
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "description": "action to take if the rule is matched. Valid values are FailJobSet, RestartJobSet, RestartJobSetAndIgnoreMaxRestarts, RestartJob, RestartJobAndIgnoreMaxRestarts.",
+          "type": "string"
+        },
+        "name": {
+          "description": "name of the failure policy rule. The name is defaulted to 'failurePolicyRuleN' where N is the index of the failure policy rule. The name must match the regular expression `^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$`.",
+          "type": "string"
+        },
+        "onJobFailureMessagePatterns": {
+          "description": "onJobFailureMessagePatterns is a requirement on the job failure messages. The requirement is satisfied if at least one pattern (regex) matches the job failure message. An empty list matches any job failure message. The syntax of the regular expressions accepted is the same general syntax used by Perl, Python, and other languages. More precisely, it is the syntax accepted by RE2 and described at https://golang.org/s/re2syntax, except for \\C. For an overview of the syntax, see https://pkg.go.dev/regexp/syntax.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "onJobFailureReasons": {
+          "description": "onJobFailureReasons is a list of job failures reasons. The requirement is satisfied if at least one reason matches the list. An empty list matches any job failure reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "targetReplicatedJobs": {
+          "description": "targetReplicatedJobs are the names of the replicated jobs the operator applies to. An empty list will apply to all replicatedJobs.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-kubernetes-list-type": "atomic"
+        }
+      }
+    },
+    "jobset.v1.JobScheduling": {
+      "description": "JobScheduling defines scheduling configuration applied at the individual Job (ReplicatedJob replica) level, enabling each replica to be scheduled as its own independent gang. This is part of the Gang-of-Gangs model: the JobSet controller compiles one PodGroupTemplate/PodGroup per Job (replica) of the targeted ReplicatedJob, sized to that Job's own parallelism, rather than one PodGroup shared across all of the ReplicatedJob's replicas.",
+      "type": "object",
+      "properties": {
+        "disruptionMode": {
+          "description": "disruptionMode defines how pods within a single replica can be disrupted.",
+          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupDisruptionMode"
+        },
+        "resourceClaims": {
+          "description": "resourceClaims defines claims shared by all pods in each Job's PodGroup.",
+          "type": "array",
+          "items": {
+            "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupResourceClaim"
+          },
+          "x-kubernetes-list-type": "atomic"
+        },
+        "schedulingConstraints": {
+          "description": "schedulingConstraints defines topology constraints applied to each replica of the targeted ReplicatedJobs.",
+          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupSchedulingConstraints"
+        },
+        "schedulingPolicy": {
+          "description": "schedulingPolicy defines the scheduling policy (basic or gang) applied to each replica of the targeted ReplicatedJobs.",
+          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupSchedulingPolicy"
+        }
+      }
+    },
+    "jobset.v1.JobSet": {
+      "description": "JobSet is the Schema for the jobsets API",
+      "type": "object",
+      "properties": {
+        "apiVersion": {
+          "description": "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+          "type": "string"
+        },
+        "metadata": {
+          "description": "metadata is the object metadata for JobSet",
+          "default": {},
+          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta"
+        },
+        "spec": {
+          "description": "spec is the specification for jobset",
+          "default": {},
+          "$ref": "#/definitions/jobset.v1.JobSetSpec"
+        },
+        "status": {
+          "description": "status is the status of the jobset",
+          "default": {},
+          "$ref": "#/definitions/jobset.v1.JobSetStatus"
+        }
+      }
+    },
+    "jobset.v1.JobSetList": {
+      "description": "JobSetList contains a list of JobSet",
+      "type": "object",
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "apiVersion": {
+          "description": "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/jobset.v1.JobSet"
+          }
+        },
+        "kind": {
+          "description": "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+          "type": "string"
+        },
+        "metadata": {
+          "default": {},
+          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.ListMeta"
+        }
+      }
+    },
+    "jobset.v1.JobSetScheduling": {
+      "description": "JobSetScheduling defines the Workload-Aware Scheduling configuration for a JobSet. A JobSet must configure scheduling using exactly one of two mutually exclusive models, since composite Gang-of-Gangs PodGroup hierarchies linking a parent PodGroup to leaf PodGroups are not implemented in alpha:\n  - the top-level (composite) model: set schedulingPolicy,\n    schedulingConstraints, and/or disruptionMode to configure a single PodGroup\n    covering the whole JobSet, and leave replicatedJobs unset.\n  - the per-ReplicatedJob (composite) model: set replicatedJobs and leave\n    schedulingPolicy, schedulingConstraints, and disruptionMode unset at the top\n    level. Every ReplicatedJob must then be targeted by exactly one\n    replicatedJobs entry, since there is no top-level policy for an\n    untargeted ReplicatedJob to fall back to.\n\nSequenced startup (DependsOn) creates Jobs sequentially, so a single top-level PodGroup could never reach its minCount. A JobSet using sequenced startup must therefore use the per-ReplicatedJob model; top-level scheduling (including the defaulted top-level gang) is rejected with sequenced startup.",
+      "type": "object",
+      "properties": {
+        "disruptionMode": {
+          "description": "disruptionMode defines how the entire composite group can be disrupted. Mutually exclusive with replicatedJobs: see the type-level comment.",
+          "$ref": "#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupDisruptionMode"
+        },
+        "replicatedJobs": {
+          "description": "replicatedJobs specifies per-ReplicatedJob composite-level scheduling overrides. Each entry targets one or more named ReplicatedJobs. Mutually exclusive with the top-level schedulingPolicy, schedulingConstraints, and disruptionMode fields: see the type-level comment. When set, every ReplicatedJob in the JobSet must be targeted by exactly one entry. The list is limited to a maximum of 8 entries, since each entry compiles into at least one PodGroupTemplate and the Workload API allows at most 8 templates.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/jobset.v1.ReplicatedJobScheduling"
+          },
+          "x-kubernetes-list-type": "atomic"
+        },
+        "schedulingConstraints": {
+          "description": "schedulingConstraints defines composite-level topology constraints for the entire JobSet. Mutually exclusive with replicatedJobs: see the type-level comment.",
+          "$ref": "#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupSchedulingConstraints"
+        },
+        "schedulingPolicy": {
+          "description": "schedulingPolicy defines the composite-level scheduling policy for the entire JobSet. Defaults to Gang when spec.scheduling is set but schedulingPolicy is nil and replicatedJobs is not set. Top-level scheduling, including this defaulted top-level gang, is forbidden with sequenced startup (DependsOn), since a single PodGroup spanning the whole JobSet could never reach its minCount while Jobs are created sequentially. Configure Gang policies under replicatedJobs instead in that case. Mutually exclusive with replicatedJobs: see the type-level comment.",
+          "$ref": "#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupSchedulingPolicy"
+        }
+      }
+    },
+    "jobset.v1.JobSetSpec": {
+      "description": "JobSetSpec defines the desired state of JobSet",
+      "type": "object",
+      "required": [
+        "replicatedJobs"
+      ],
+      "properties": {
+        "activeDeadlineSeconds": {
+          "description": "activeDeadlineSeconds is the maximum duration in seconds, relative to status.startTime, that the JobSet may be continuously active before the JobSet controller marks it Failed and deletes its active Jobs.\n\nThe timer does not accrue while the JobSet is suspended: startTime is cleared on suspend and reset when the JobSet resumes. The value must be a positive integer. The field is mutable: operators may raise or lower the deadline on a running JobSet, matching batch/v1.Job. The controller recomputes the remaining time from status.startTime on the next reconcile, so no timer state is reset on update.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "coordinator": {
+          "description": "coordinator can be used to assign a specific pod as the coordinator for the JobSet. If defined, an annotation will be added to all Jobs and pods with coordinator pod, which contains the stable network endpoint where the coordinator pod can be reached. jobset.sigs.k8s.io/coordinator=\u003cpod hostname\u003e.\u003cheadless service\u003e",
+          "$ref": "#/definitions/jobset.v1.Coordinator"
+        },
+        "failurePolicy": {
+          "description": "failurePolicy configures when to declare the JobSet as failed. The JobSet is always declared failed if any job in the set finished with status failed.",
+          "$ref": "#/definitions/jobset.v1.FailurePolicy"
+        },
+        "managedBy": {
+          "description": "managedBy is used to indicate the controller or entity that manages a JobSet. The built-in JobSet controller reconciles JobSets which don't have this field at all or the field value is the reserved string `jobset.sigs.k8s.io/jobset-controller`, but skips reconciling JobSets with a custom value for this field. Note that ttlSecondsAfterFinished cleanup still applies to externally managed JobSets once the managing controller has recorded a terminal condition.\n\nThe value must be a valid domain-prefixed path (e.g. acme.io/foo) - all characters before the first \"/\" must be a valid subdomain as defined by RFC 1123. All characters trailing the first \"/\" must be valid HTTP Path characters as defined by RFC 3986. The value cannot exceed 63 characters. The field is immutable.",
+          "type": "string"
+        },
+        "network": {
+          "description": "network defines the networking options for the jobset.",
+          "$ref": "#/definitions/jobset.v1.Network"
+        },
+        "replicatedJobs": {
+          "description": "replicatedJobs is the group of jobs that will form the set. At least one ReplicatedJob is required.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/jobset.v1.ReplicatedJob"
+          },
+          "x-kubernetes-list-map-keys": [
+            "name"
+          ],
+          "x-kubernetes-list-type": "map",
+          "x-kubernetes-patch-merge-key": "name",
+          "x-kubernetes-patch-strategy": "merge"
+        },
+        "scheduling": {
+          "description": "scheduling defines the Workload-Aware Scheduling configuration for this JobSet. When nil, no scheduling objects are created and behavior is unchanged. When set (even to {}), the controller compiles a Workload resource (containing PodGroupTemplates) and materializes the corresponding PodGroup objects for the scheduler. Requires the JobSetWorkloadAwareSchedulingAPI feature gate.",
+          "$ref": "#/definitions/jobset.v1.JobSetScheduling"
+        },
+        "successPolicy": {
+          "description": "successPolicy configures when to declare the JobSet as succeeded. The JobSet is always declared succeeded if all jobs in the set finished with status complete.",
+          "$ref": "#/definitions/jobset.v1.SuccessPolicy"
+        },
+        "suspend": {
+          "description": "suspend suspends all running child Jobs when set to true.",
+          "type": "boolean"
+        },
+        "ttlSecondsAfterFinished": {
+          "description": "ttlSecondsAfterFinished limits the lifetime of a JobSet that has finished execution (either Complete or Failed). If this field is set, TTLSecondsAfterFinished after the JobSet finishes, it is eligible to be automatically deleted. When the JobSet is being deleted, its lifecycle guarantees (e.g. finalizers) will be honored. If this field is unset, the JobSet won't be automatically deleted. If this field is set to zero, the JobSet becomes eligible to be deleted immediately after it finishes. For JobSets that set managedBy to an external controller, TTL cleanup becomes eligible only after that controller records a terminal (Complete or Failed) condition.",
+          "type": "integer",
+          "format": "int32"
+        },
+        "volumeClaimPolicies": {
+          "description": "volumeClaimPolicies is a list of policies for persistent volume claims that pods are allowed to reference. JobSet controller automatically adds the required volume claims to the pod template. Every claim in this list must have at least one matching (by name) volumeMount in one container in the template.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/jobset.v1.VolumeClaimPolicy"
+          },
+          "x-kubernetes-list-type": "atomic"
+        }
+      }
+    },
+    "jobset.v1.JobSetStatus": {
+      "description": "JobSetStatus defines the observed state of JobSet",
+      "type": "object",
+      "properties": {
+        "conditions": {
+          "description": "conditions track status",
+          "type": "array",
+          "items": {
+            "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.Condition"
+          },
+          "x-kubernetes-list-map-keys": [
+            "type"
+          ],
+          "x-kubernetes-list-type": "map",
+          "x-kubernetes-patch-merge-key": "type",
+          "x-kubernetes-patch-strategy": "merge"
+        },
+        "currentInPlaceRestartAttempt": {
+          "description": "currentInPlaceRestartAttempt tracks the current in-place restart attempt of the JobSet. It is read by the agent. If the in-place restart attempt of the Pod is equal to currentInPlaceRestartAttempt, the agent should lift its barrier to allow the worker container to start running.",
+          "type": "integer",
+          "format": "int32"
+        },
+        "executionAttempts": {
+          "description": "executionAttempts tracks the number of execution lifecycles of the JobSet. A value of nil indicates the JobSet has not yet executed (e.g. created suspended). A value of 0 indicates the initial execution attempt, and values \u003e 0 indicate subsequent execution attempts triggered by failure policy restarts or suspend/resume cycles.",
+          "type": "integer",
+          "format": "int32"
+        },
+        "previousInPlaceRestartAttempt": {
+          "description": "previousInPlaceRestartAttempt tracks the previous in-place restart attempt of the JobSet. It is read by the agent. If the in-place restart attempt of the Pod is smaller than or equal to previousInPlaceRestartAttempt, the agent should restart its Pod in-place.",
+          "type": "integer",
+          "format": "int32"
+        },
+        "replicatedJobsStatus": {
+          "description": "replicatedJobsStatus tracks the number of JobsReady for each replicatedJob.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/jobset.v1.ReplicatedJobStatus"
+          },
+          "x-kubernetes-list-map-keys": [
+            "name"
+          ],
+          "x-kubernetes-list-type": "map",
+          "x-kubernetes-patch-merge-key": "name",
+          "x-kubernetes-patch-strategy": "merge"
+        },
+        "restarts": {
+          "description": "restarts tracks the number of times the JobSet has been globally restarted. That is, restarts is the number of times the restart action RestartJobSet or RestartJobSetAndIgnoreMaxRestarts have been executed and led to the recreation of all Jobs.",
+          "type": "integer",
+          "format": "int32",
+          "default": 0
+        },
+        "restartsCountTowardsMax": {
+          "description": "restartsCountTowardsMax tracks the number of times the JobSet has been globally restarted that counts towards the maximum allowed number of restarts. That is, restartsCountTowardsMax is the number of times the restart action RestartJobSet has been executed and led to the recreation of all Jobs.",
+          "type": "integer",
+          "format": "int32"
+        },
+        "startTime": {
+          "description": "startTime is the timestamp from which activeDeadlineSeconds is measured, and also serves as the JobSet's active-start time. It is set when the JobSet first becomes active (unsuspended), cleared when the JobSet is suspended, and reset to the current time when the JobSet resumes, matching batch/v1.Job.status.startTime. It is maintained only while the JobSetActiveDeadlineSeconds feature gate is enabled (and cleared while the gate is off), independent of whether activeDeadlineSeconds is set.",
+          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.Time"
+        },
+        "terminalState": {
+          "description": "terminalState tracks the state of the JobSet when it finishes execution. It can be either Complete or Failed. Otherwise, it is empty by default.",
+          "type": "string"
+        }
+      }
+    },
+    "jobset.v1.Network": {
+      "type": "object",
+      "properties": {
+        "enableDNSHostnames": {
+          "description": "enableDNSHostnames allows pods to be reached via their hostnames. Pods will be reachable using the fully qualified pod hostname: \u003cjobSet.name\u003e-\u003cspec.replicatedJob.name\u003e-\u003cjob-index\u003e-\u003cpod-index\u003e.\u003csubdomain\u003e",
+          "type": "boolean"
+        },
+        "publishNotReadyAddresses": {
+          "description": "publishNotReadyAddresses indicates if DNS records of pods should be published before the pods are ready. Defaults to True.",
+          "type": "boolean"
+        },
+        "subdomain": {
+          "description": "subdomain is an explicit choice for a network subdomain name When set, any replicated job in the set is added to this network. Defaults to \u003cjobSet.name\u003e if not set.",
+          "type": "string"
+        }
+      }
+    },
+    "jobset.v1.ReplicatedJob": {
+      "type": "object",
+      "required": [
+        "name",
+        "template"
+      ],
+      "properties": {
+        "dependsOn": {
+          "description": "dependsOn is an optional list that specifies the preceding ReplicatedJobs upon which the current ReplicatedJob depends. If specified, the ReplicatedJob will be created only after the referenced ReplicatedJobs reach their desired state. The Order of ReplicatedJobs is defined by their enumeration in the slice. Note, that the first ReplicatedJob in the slice cannot use the DependsOn API. Currently, only a single item is supported in the DependsOn list. If JobSet is suspended the all active ReplicatedJobs will be suspended. When JobSet is resumed the Job sequence starts again.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/jobset.v1.DependsOn"
+          },
+          "x-kubernetes-list-map-keys": [
+            "name"
+          ],
+          "x-kubernetes-list-type": "map",
+          "x-kubernetes-patch-merge-key": "name",
+          "x-kubernetes-patch-strategy": "merge"
+        },
+        "groupName": {
+          "description": "groupName defines the name of the group this ReplicatedJob belongs to. Defaults to \"default\"",
+          "type": "string"
+        },
+        "name": {
+          "description": "name is the name of the entry and will be used as a suffix for the Job name.",
+          "type": "string"
+        },
+        "replicas": {
+          "description": "replicas is the number of jobs that will be created from this ReplicatedJob's template. Jobs names will be in the format: \u003cjobSet.name\u003e-\u003cspec.replicatedJob.name\u003e-\u003cjob-index\u003e",
+          "type": "integer",
+          "format": "int32"
+        },
+        "template": {
+          "description": "template defines the template of the Job that will be created.",
+          "default": {},
+          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.api.batch.v1.JobTemplateSpec"
+        }
+      }
+    },
+    "jobset.v1.ReplicatedJobScheduling": {
+      "description": "ReplicatedJobScheduling targets one or more named ReplicatedJobs with composite-level scheduling configuration.",
+      "type": "object",
+      "required": [
+        "targetReplicatedJobs"
+      ],
+      "properties": {
+        "disruptionMode": {
+          "description": "disruptionMode defines how pods within the targeted ReplicatedJobs can be disrupted.",
+          "$ref": "#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupDisruptionMode"
+        },
+        "job": {
+          "description": "job defines job-level (replica-level) scheduling configuration, where each replica of the targeted ReplicatedJobs forms its own independent gang (i.e. one PodGroup per Job) instead of sharing a single PodGroup across every replica of the targeted ReplicatedJobs. This is part of the Gang-of-Gangs model. When set, targetReplicatedJobs must contain exactly one ReplicatedJob name, and the composite-level schedulingPolicy, schedulingConstraints, and disruptionMode fields on this ReplicatedJobScheduling must not be set, since they configure a shared PodGroup that job replaces with one PodGroup per Job.",
+          "$ref": "#/definitions/jobset.v1.JobScheduling"
+        },
+        "schedulingConstraints": {
+          "description": "schedulingConstraints defines composite-level topology constraints for the targeted ReplicatedJobs' pods.",
+          "$ref": "#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupSchedulingConstraints"
+        },
+        "schedulingPolicy": {
+          "description": "schedulingPolicy defines the composite-level scheduling policy (basic or gang) for jobs created by the targeted ReplicatedJobs. Defaults to Gang when not specified.",
+          "$ref": "#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadCompositePodGroupSchedulingPolicy"
+        },
+        "targetReplicatedJobs": {
+          "description": "targetReplicatedJobs is the list of ReplicatedJob names this policy applies to. When more than one name is listed, the targeted ReplicatedJobs share a single PodGroup. Every name must be unique across all replicatedJobs entries. The list is limited to a maximum of 50 jobs and the length of each replicatedJobName can not exceed 256 characters.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-kubernetes-list-type": "set"
+        }
+      }
+    },
+    "jobset.v1.ReplicatedJobStatus": {
+      "description": "ReplicatedJobStatus defines the observed ReplicatedJobs Readiness.",
+      "type": "object",
+      "required": [
+        "name",
+        "ready",
+        "complete",
+        "failed",
+        "active",
+        "suspended"
+      ],
+      "properties": {
+        "active": {
+          "description": "active is the number of child Jobs with at least 1 pod in a running or pending state which are not marked for deletion.",
+          "type": "integer",
+          "format": "int32",
+          "default": 0
+        },
+        "complete": {
+          "description": "complete is the number of successfully completed child Jobs.",
+          "type": "integer",
+          "format": "int32",
+          "default": 0
+        },
+        "failed": {
+          "description": "failed is the number of failed child Jobs.",
+          "type": "integer",
+          "format": "int32",
+          "default": 0
+        },
+        "jobRestarts": {
+          "description": "jobRestarts tracks the number of times the Jobs have been individually restarted. That is, jobRestarts[jobIndex] is the number of times the restart action RestartJob or RestartJobAndIgnoreMaxRestarts have been executed for the Job with index jobIndex and led to its recreation without affecting the other Jobs.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "x-kubernetes-list-type": "atomic"
+        },
+        "jobRestartsCountTowardsMax": {
+          "description": "jobRestartsCountTowardsMax tracks the number of times the Jobs have been individually restarted that count towards the maximum allowed number of restarts. That is, jobRestartsCountTowardsMax[jobIndex] is the number of times the restart action RestartJob has been executed for the Job with index jobIndex and led to its recreation without affecting the other Jobs.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "x-kubernetes-list-type": "atomic"
+        },
+        "name": {
+          "description": "name of the ReplicatedJob.",
+          "type": "string",
+          "default": ""
+        },
+        "ready": {
+          "description": "ready is the number of child Jobs where the number of ready pods and completed pods is greater than or equal to the total expected pod count for the Job (i.e., the minimum of job.spec.parallelism and job.spec.completions).",
+          "type": "integer",
+          "format": "int32",
+          "default": 0
+        },
+        "suspended": {
+          "description": "suspended is the number of child Jobs which are in a suspended state.",
+          "type": "integer",
+          "format": "int32",
+          "default": 0
+        }
+      }
+    },
+    "jobset.v1.SuccessPolicy": {
+      "type": "object",
+      "required": [
+        "operator"
+      ],
+      "properties": {
+        "operator": {
+          "description": "operator determines either All or Any of the selected jobs should succeed to consider the JobSet successful",
+          "type": "string"
+        },
+        "targetReplicatedJobs": {
+          "description": "targetReplicatedJobs are the names of the replicated jobs the operator will apply to. A null or empty list will apply to all replicatedJobs.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-kubernetes-list-type": "atomic"
+        }
+      }
+    },
+    "jobset.v1.VolumeClaimPolicy": {
+      "description": "volumeClaimPolicy defines volume claim templates and lifecycle management for shared PVCs.",
+      "type": "object",
+      "properties": {
+        "retentionPolicy": {
+          "description": "retentionPolicy describes the lifecycle of persistent volume claims created from the template. By default, all persistent volume claims are deleted once JobSet is deleted.",
+          "$ref": "#/definitions/jobset.v1.VolumeRetentionPolicy"
+        },
+        "templates": {
+          "description": "templates is a list of shared PVC claims that ReplicatedJobs are allowed to reference. The JobSet controller is responsible for creating shared PVCs that can be mounted by multiple ReplicatedJobs. Every claim in this list must have a matching (by name) volumeMount in one container or initContainer in at least one ReplicatedJob template. ReplicatedJob template must not have volumes with the same name as defined in this template. PVC template must not have the namespace parameter. Generated PVC naming convention: \u003cclaim-name\u003e-\u003cjobset-name\u003e Example: \"model-cache-trainjob\" (shared volume across all ReplicatedJobs).",
+          "type": "array",
+          "items": {
+            "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.api.core.v1.PersistentVolumeClaim"
+          },
+          "x-kubernetes-list-type": "atomic"
+        }
+      }
+    },
+    "jobset.v1.VolumeRetentionPolicy": {
+      "description": "volumeRetentionPolicy defines the retention policy used for PVCs created from the JobSet VolumeClaimPolicies.",
+      "type": "object",
+      "properties": {
+        "whenDeleted": {
+          "description": "whenDeleted specifies what happens to PVCs when JobSet is deleted.",
+          "type": "string"
+        }
+      }
     },
     "jobset.v1alpha2.Coordinator": {
       "description": "Coordinator defines which pod can be marked as the coordinator for the JobSet workload.",
@@ -173,23 +722,23 @@
       "properties": {
         "disruptionMode": {
           "description": "disruptionMode defines how pods within a single replica can be disrupted.",
-          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.2/api/openapi-spec/swagger.json#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupDisruptionMode"
+          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupDisruptionMode"
         },
         "resourceClaims": {
           "description": "resourceClaims defines claims shared by all pods in each Job's PodGroup.",
           "type": "array",
           "items": {
-            "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.2/api/openapi-spec/swagger.json#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupResourceClaim"
+            "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupResourceClaim"
           },
           "x-kubernetes-list-type": "atomic"
         },
         "schedulingConstraints": {
           "description": "schedulingConstraints defines topology constraints applied to each replica of the targeted ReplicatedJobs.",
-          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.2/api/openapi-spec/swagger.json#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupSchedulingConstraints"
+          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupSchedulingConstraints"
         },
         "schedulingPolicy": {
           "description": "schedulingPolicy defines the scheduling policy (basic or gang) applied to each replica of the targeted ReplicatedJobs.",
-          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.2/api/openapi-spec/swagger.json#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupSchedulingPolicy"
+          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.api.scheduling.v1alpha3.WorkloadPodGroupSchedulingPolicy"
         }
       }
     },
@@ -208,7 +757,7 @@
         "metadata": {
           "description": "metadata is the object metadata for JobSet",
           "default": {},
-          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.2/api/openapi-spec/swagger.json#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta"
+          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta"
         },
         "spec": {
           "description": "spec is the specification for jobset",
@@ -245,7 +794,7 @@
         },
         "metadata": {
           "default": {},
-          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.2/api/openapi-spec/swagger.json#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.ListMeta"
+          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.ListMeta"
         }
       }
     },
@@ -352,7 +901,7 @@
           "description": "conditions track status",
           "type": "array",
           "items": {
-            "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.2/api/openapi-spec/swagger.json#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.Condition"
+            "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.Condition"
           },
           "x-kubernetes-list-map-keys": [
             "type"
@@ -402,7 +951,7 @@
         },
         "startTime": {
           "description": "startTime is the timestamp from which activeDeadlineSeconds is measured, and also serves as the JobSet's active-start time. It is set when the JobSet first becomes active (unsuspended), cleared when the JobSet is suspended, and reset to the current time when the JobSet resumes, matching batch/v1.Job.status.startTime. It is maintained only while the JobSetActiveDeadlineSeconds feature gate is enabled (and cleared while the gate is off), independent of whether activeDeadlineSeconds is set.",
-          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.2/api/openapi-spec/swagger.json#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.Time"
+          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.Time"
         },
         "terminalState": {
           "description": "terminalState tracks the state of the JobSet when it finishes execution. It can be either Completed or Failed. Otherwise, it is empty by default.",
@@ -464,7 +1013,7 @@
         "template": {
           "description": "template defines the template of the Job that will be created.",
           "default": {},
-          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.2/api/openapi-spec/swagger.json#/definitions/io.k8s.api.batch.v1.JobTemplateSpec"
+          "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.api.batch.v1.JobTemplateSpec"
         }
       }
     },
@@ -614,7 +1163,7 @@
           "description": "templates is a list of shared PVC claims that ReplicatedJobs are allowed to reference. The JobSet controller is responsible for creating shared PVCs that can be mounted by multiple ReplicatedJobs. Every claim in this list must have a matching (by name) volumeMount in one container or initContainer in at least one ReplicatedJob template. ReplicatedJob template must not have volumes with the same name as defined in this template. PVC template must not have the namespace parameter. Generated PVC naming convention: \u003cclaim-name\u003e-\u003cjobset-name\u003e Example: \"model-cache-trainjob\" (shared volume across all ReplicatedJobs).",
           "type": "array",
           "items": {
-            "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.2/api/openapi-spec/swagger.json#/definitions/io.k8s.api.core.v1.PersistentVolumeClaim"
+            "$ref": "https://raw.githubusercontent.com/kubernetes/kubernetes/refs/tags/v1.37.4/api/openapi-spec/swagger.json#/definitions/io.k8s.api.core.v1.PersistentVolumeClaim"
           },
           "x-kubernetes-list-type": "atomic"
         }
