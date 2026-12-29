@@ -65,8 +65,11 @@ spec:
 The two are not identical. `InOrder` waits until every earlier ReplicatedJob is Ready, while each
 `dependsOn` entry only checks the ReplicatedJob it names. For ReplicatedJobs `a`, `b` and `c`, if
 `a` and `b` are Ready and `a` then loses readiness before `c` starts, `InOrder` waits for `a`
-again, but the chain starts `c` because `b` is still Ready. If a ReplicatedJob must wait for all
-earlier ones, list each of them in its `dependsOn`.
+again, but the chain starts `c` because `b` is still Ready. To make a ReplicatedJob wait for all
+earlier ones, list each of them in its `dependsOn` when you create the JobSet. `dependsOn` can't
+be changed on an existing JobSet, so an existing JobSet keeps the chain, and you need to create a
+new one to change it. `dependsOn` takes at most 5 entries, so this only works for up to 6
+ReplicatedJobs.
 
 When you read an `InOrder` JobSet through `v1`, it is shown with this `dependsOn` chain. If you then
 write it back through `v1`, even to change only a label, it is stored as an `AnyOrder` JobSet with

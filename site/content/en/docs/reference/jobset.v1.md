@@ -771,7 +771,7 @@ the current ReplicatedJob depends. If specified, the ReplicatedJob will be creat
 only after the referenced ReplicatedJobs reach their desired state.
 The Order of ReplicatedJobs is defined by their enumeration in the slice.
 Note, that the first ReplicatedJob in the slice cannot use the DependsOn API.
-Currently, only a single item is supported in the DependsOn list.
+Up to 5 earlier ReplicatedJobs can be listed, and the ReplicatedJob waits for all of them.
 If JobSet is suspended the all active ReplicatedJobs will be suspended. When JobSet is
 resumed the Job sequence starts again.</p>
 </td>
