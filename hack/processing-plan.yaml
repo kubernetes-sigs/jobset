@@ -23,6 +23,8 @@ files:
       - type: INSERT_TEXT
         key: .metadata.annotations
         value: |
+          {{- /* Keep the CRD, and with it every JobSet, when the release is uninstalled or rolled back to a chart without it. */}}
+          helm.sh/resource-policy: keep
           {{- if .Values.certManager.enable }}
           cert-manager.io/inject-ca-from: '{{ .Release.Namespace }}/{{ include "jobset.certManager.certificate.name" . }}'
           {{- end }}

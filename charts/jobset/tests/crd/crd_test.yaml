@@ -75,3 +75,18 @@ tests:
       - equal:
           path: metadata.annotations["cert-manager.io/inject-ca-from"]
           value: jobset-system/jobset-cert
+
+  - it: Should keep the CRD on uninstall and rollback
+    asserts:
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+
+  - it: Should keep the CRD on uninstall and rollback when cert-manager is enabled
+    set:
+      certManager:
+        enable: true
+    asserts:
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep

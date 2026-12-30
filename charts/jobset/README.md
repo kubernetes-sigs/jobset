@@ -65,13 +65,29 @@ kubectl annotate crd jobsets.jobset.x-k8s.io \
 
 See [helm upgrade](https://helm.sh/docs/helm/helm_upgrade) for command documentation.
 
+### Roll back the chart
+
+The CRD has `helm.sh/resource-policy: keep`, so Helm never deletes it. `helm rollback` to a chart
+that installs the CRD from `crds/` puts back the older controller but leaves this CRD serving
+`v1` and sending conversions to that older controller, which was not built for `v1`. Put back the
+older CRD right after the rollback:
+
+```shell
+helm rollback [RELEASE_NAME] [REVISION]
+helm show crds oci://registry.k8s.io/jobset/charts/jobset --version [OLD_VERSION] \
+  | kubectl replace -f -
+```
+
+`kubectl replace` drops the Helm ownership metadata, so run the label and annotate commands above
+again before the next `helm upgrade`.
+
 ### Uninstall the chart
 
 ```shell
 helm uninstall [RELEASE_NAME]
 ```
 
-This removes all the Kubernetes resources associated with the chart and deletes the release, including the JobSet CRD, which also deletes every JobSet in the cluster.
+This removes all the Kubernetes resources associated with the chart and deletes the release. The JobSet CRD has `helm.sh/resource-policy: keep`, so it and every JobSet stay in the cluster. `v1` requests can fail until you install the chart again with the same release name and namespace. To remove JobSet completely, run `kubectl delete crd jobsets.jobset.x-k8s.io`, which also deletes every JobSet.
 
 See [helm uninstall](https://helm.sh/docs/helm/helm_uninstall) for command documentation.
 
