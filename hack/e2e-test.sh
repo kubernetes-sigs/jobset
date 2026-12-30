@@ -186,8 +186,48 @@ spec:
             - name: main
               image: busybox:latest
               command: ["true"]
+---
+# InOrder and restartStrategy have no v1 field, so the upgrade test reads and
+# updates this JobSet through v1.
+apiVersion: jobset.x-k8s.io/v1alpha2
+kind: JobSet
+metadata:
+  name: upgrade-test-in-order
+  namespace: jobset-upgrade-test
+spec:
+  startupPolicy:
+    startupPolicyOrder: InOrder
+  failurePolicy:
+    maxRestarts: 1
+    restartStrategy: BlockingRecreate
+  replicatedJobs:
+  - name: leader
+    replicas: 1
+    template:
+      spec:
+        backoffLimit: 0
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+            - name: main
+              image: busybox:latest
+              command: ["true"]
+  - name: workers
+    replicas: 2
+    template:
+      spec:
+        backoffLimit: 0
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+            - name: main
+              image: busybox:latest
+              command: ["true"]
 EOF_RESOURCES
     kubectl -n jobset-upgrade-test wait --for=condition=Completed jobset/upgrade-test-completed --timeout=5m || return 1
+    kubectl -n jobset-upgrade-test wait --for=condition=Completed jobset/upgrade-test-in-order --timeout=5m || return 1
     echo "Resources created"
 
     # Step 3: Upgrade to current (rolling update)
