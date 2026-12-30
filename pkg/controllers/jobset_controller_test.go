@@ -1901,6 +1901,91 @@ func TestCalculateReplicatedJobStatuses(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "previous restart job with active pods is counted in Active",
+			js: testutils.MakeJobSet(jobSetName, ns).
+				ReplicatedJob(testutils.MakeReplicatedJob("replicated-job-1").
+					Job(testutils.MakeJobTemplate("test-job", ns).Obj()).
+					Replicas(1).
+					Obj()).Obj(),
+			jobs: childJobs{
+				previous: []*batchv1.Job{
+					makeJob(&makeJobArgs{
+						jobSetName:        jobSetName,
+						replicatedJobName: "replicated-job-1",
+						groupName:         "default",
+						jobName:           "test-jobset-replicated-job-1-0"}).
+						Parallelism(1).
+						Active(1).
+						Ready(1).
+						Succeeded(1).
+						Suspend(true).
+						Obj(),
+				},
+			},
+			expected: []jobset.ReplicatedJobStatus{
+				{
+					Name:   "replicated-job-1",
+					Active: 1,
+				},
+			},
+		},
+		{
+			name: "previous restart job with terminating pods and Active=0 is counted in Active",
+			js: testutils.MakeJobSet(jobSetName, ns).
+				ReplicatedJob(testutils.MakeReplicatedJob("replicated-job-1").
+					Job(testutils.MakeJobTemplate("test-job", ns).Obj()).
+					Replicas(1).
+					Obj()).Obj(),
+			jobs: childJobs{
+				previous: []*batchv1.Job{
+					func() *batchv1.Job {
+						j := makeJob(&makeJobArgs{
+							jobSetName:        jobSetName,
+							replicatedJobName: "replicated-job-1",
+							groupName:         "default",
+							jobName:           "test-jobset-replicated-job-1-0"}).
+							Parallelism(1).
+							Active(0).
+							Obj()
+						j.Status.Terminating = ptr.To[int32](1)
+						return j
+					}(),
+				},
+			},
+			expected: []jobset.ReplicatedJobStatus{
+				{
+					Name:   "replicated-job-1",
+					Active: 1,
+				},
+			},
+		},
+		{
+			name: "previous restart job with Active=0 and Terminating=0 does not increment Active",
+			js: testutils.MakeJobSet(jobSetName, ns).
+				ReplicatedJob(testutils.MakeReplicatedJob("replicated-job-1").
+					Job(testutils.MakeJobTemplate("test-job", ns).Obj()).
+					Replicas(1).
+					Obj()).Obj(),
+			jobs: childJobs{
+				previous: []*batchv1.Job{
+					makeJob(&makeJobArgs{
+						jobSetName:        jobSetName,
+						replicatedJobName: "replicated-job-1",
+						groupName:         "default",
+						jobName:           "test-jobset-replicated-job-1-0"}).
+						Parallelism(1).
+						Active(0).
+						Obj(),
+				},
+			},
+			expected: []jobset.ReplicatedJobStatus{
+				{
+					Name:   "replicated-job-1",
+					Active: 0,
+				},
+			},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3369,4 +3454,142 @@ func TestMergeContainerResources(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReconcilePreviousJobsActiveAndSuspended(t *testing.T) {
+	const (
+		ns     = "default"
+		jsName = "prev-jobs-reconcile"
+		jsUID  = types.UID("prev-jobs-reconcile-uid")
+	)
+
+	js := testutils.MakeJobSet(jsName, ns).
+		SuccessPolicy(&jobset.SuccessPolicy{Operator: jobset.OperatorAll}).
+		FailurePolicy(&jobset.FailurePolicy{MaxRestarts: 2}).
+		EnableDNSHostnames(false).
+		Suspend(false).
+		ReplicatedJob(testutils.MakeReplicatedJob("leader").
+			Replicas(1).
+			Job(testutils.MakeJobTemplate("leader", ns).Parallelism(1).Obj()).
+			Obj()).
+		ReplicatedJob(testutils.MakeReplicatedJob("follower").
+			Replicas(1).
+			Job(testutils.MakeJobTemplate("follower", ns).Parallelism(1).Obj()).
+			Obj()).
+		Obj()
+	js.UID = jsUID
+
+	ownerRef := metav1.OwnerReference{
+		APIVersion: jobset.GroupVersion.String(),
+		Kind:       "JobSet",
+		Name:       js.Name,
+		UID:        js.UID,
+		Controller: ptr.To(true),
+	}
+
+	leaderJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "prev-jobs-reconcile-leader-0",
+			Namespace: ns,
+			Labels: map[string]string{
+				constants.RestartsKey:       "0",
+				jobset.ReplicatedJobNameKey: "leader",
+				jobset.JobIndexKey:          "0",
+			},
+			OwnerReferences: []metav1.OwnerReference{ownerRef},
+		},
+		Spec: batchv1.JobSpec{
+			Parallelism: ptr.To[int32](1),
+			Suspend:     ptr.To(false),
+		},
+		Status: batchv1.JobStatus{
+			Conditions: []batchv1.JobCondition{{
+				Type:               batchv1.JobFailed,
+				Status:             corev1.ConditionTrue,
+				LastTransitionTime: metav1.Now(),
+			}},
+		},
+	}
+
+	followerJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "prev-jobs-reconcile-follower-0",
+			Namespace:  ns,
+			Finalizers: []string{"batch.kubernetes.io/job-tracking"},
+			Labels: map[string]string{
+				constants.RestartsKey:       "0",
+				jobset.ReplicatedJobNameKey: "follower",
+				jobset.JobIndexKey:          "0",
+			},
+			OwnerReferences: []metav1.OwnerReference{ownerRef},
+		},
+		Spec: batchv1.JobSpec{
+			Parallelism: ptr.To[int32](1),
+			Suspend:     ptr.To(false),
+		},
+		Status: batchv1.JobStatus{
+			Active: 1,
+		},
+	}
+
+	scheme := adlsScheme()
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(js, leaderJob, followerJob).
+		WithStatusSubresource(&jobset.JobSet{}, &batchv1.Job{}).
+		WithIndex(&batchv1.Job{}, constants.JobsIndexByJobSetKey, adlsJobIndex).
+		Build()
+
+	r := NewJobSetReconciler(c, scheme, events.NewFakeRecorder(32))
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: ns, Name: jsName}}
+	ctx := context.Background()
+
+	// 1. Trigger RestartJobSet (Restarts = 1).
+	_, err := r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, c.Get(ctx, req.NamespacedName, js))
+	require.Equal(t, int32(1), js.Status.Restarts)
+
+	// 2. Suspend the JobSet while followerJob is foreground-deleting with Active=1.
+	js.Spec.Suspend = ptr.To(true)
+	require.NoError(t, c.Update(ctx, js))
+
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, c.Get(ctx, req.NamespacedName, js))
+
+	followerStatus := findReplicatedJobStatus(js.Status.ReplicatedJobsStatus, "follower")
+	require.NotNil(t, followerStatus)
+	assert.Equal(t, int32(1), followerStatus.Active)
+	assert.False(t, apimeta.IsStatusConditionTrue(js.Status.Conditions, string(jobset.JobSetSuspended)))
+
+	// 3. Transition followerJob to Active=0, Terminating=1 (grace-period drain).
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(followerJob), followerJob))
+	followerJob.Status.Active = 0
+	followerJob.Status.Terminating = ptr.To[int32](1)
+	require.NoError(t, c.Status().Update(ctx, followerJob))
+
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, c.Get(ctx, req.NamespacedName, js))
+
+	followerStatus = findReplicatedJobStatus(js.Status.ReplicatedJobsStatus, "follower")
+	require.NotNil(t, followerStatus)
+	assert.Equal(t, int32(1), followerStatus.Active)
+	assert.False(t, apimeta.IsStatusConditionTrue(js.Status.Conditions, string(jobset.JobSetSuspended)))
+
+	// 4. Remove finalizer and finish deletion of previous followerJob; reconcile marks JobSet Suspended=True with Active=0.
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(followerJob), followerJob))
+	followerJob.Finalizers = nil
+	require.NoError(t, c.Update(ctx, followerJob))
+	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(followerJob), followerJob)))
+
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, c.Get(ctx, req.NamespacedName, js))
+
+	followerStatus = findReplicatedJobStatus(js.Status.ReplicatedJobsStatus, "follower")
+	require.NotNil(t, followerStatus)
+	assert.Equal(t, int32(0), followerStatus.Active)
+	assert.True(t, apimeta.IsStatusConditionTrue(js.Status.Conditions, string(jobset.JobSetSuspended)))
 }

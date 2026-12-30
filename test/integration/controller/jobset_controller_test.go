@@ -31,6 +31,7 @@ import (
 	eventsv1 "k8s.io/api/events/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -782,6 +783,97 @@ var _ = ginkgo.Describe("JobSet controller", func() {
 						matchJobSetRestartsCountTowardsMax(js, 1)
 						matchJobRestarts(js, nil)
 						matchJobRestartsCountTowardsMax(js, nil)
+					},
+				},
+			},
+		}),
+		ginkgo.Entry("jobset keeps Active and withholds Suspended=True while previous-restart jobs are foreground-deleting", &testCase{
+			makeJobSet: func(ns *corev1.Namespace) *testing.JobSetWrapper {
+				return testJobSet(ns).FailurePolicy(&jobset.FailurePolicy{MaxRestarts: 1})
+			},
+			steps: []*step{
+				{
+					jobUpdateFn: func(jobList *batchv1.JobList) {
+						activeReplicatedJob(jobList, "replicated-job-b")
+						failFirstMatchingJob(jobList, "replicated-job-a")
+					},
+					checkJobSetState: func(js *jobset.JobSet) {
+						matchJobSetRestarts(js, 1)
+						testutil.ExpectJobsDeletionTimestamp(ctx, k8sClient, js, testutil.NumExpectedJobs(js), timeout)
+					},
+				},
+				{
+					jobSetUpdateFn: func(js *jobset.JobSet) {
+						suspendJobSet(js, true)
+					},
+					checkJobSetState: func(js *jobset.JobSet) {
+						ginkgo.By("checking Active >= 1 and Suspended != True while previous jobs have Active > 0")
+						gomega.Consistently(func(g gomega.Gomega) {
+							var cur jobset.JobSet
+							g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(js), &cur)).To(gomega.Succeed())
+							g.Expect(apimeta.IsStatusConditionTrue(cur.Status.Conditions, string(jobset.JobSetSuspended))).To(gomega.BeFalse())
+							var found *jobset.ReplicatedJobStatus
+							for i := range cur.Status.ReplicatedJobsStatus {
+								if cur.Status.ReplicatedJobsStatus[i].Name == "replicated-job-b" {
+									found = &cur.Status.ReplicatedJobsStatus[i]
+									break
+								}
+							}
+							g.Expect(found).NotTo(gomega.BeNil())
+							g.Expect(found.Active).To(gomega.BeNumerically(">=", 1))
+						}, shortTimeout, interval).Should(gomega.Succeed())
+					},
+				},
+				{
+					checkJobCreation: func(js *jobset.JobSet) {
+						gomega.Eventually(testutil.NumJobs, timeout, interval).WithArguments(ctx, k8sClient, js).Should(gomega.Equal(testutil.NumExpectedJobs(js)))
+					},
+					jobUpdateFn: func(jobList *batchv1.JobList) {
+						for i := range jobList.Items {
+							if jobList.Items[i].Labels[jobset.ReplicatedJobNameKey] == "replicated-job-b" {
+								updateJobStatus(&jobList.Items[i], batchv1.JobStatus{
+									Active:      0,
+									Terminating: ptr.To[int32](1),
+								})
+							}
+						}
+					},
+					checkJobSetState: func(js *jobset.JobSet) {
+						ginkgo.By("checking Active >= 1 and Suspended != True while previous jobs have Terminating > 0")
+						gomega.Consistently(func(g gomega.Gomega) {
+							var cur jobset.JobSet
+							g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(js), &cur)).To(gomega.Succeed())
+							g.Expect(apimeta.IsStatusConditionTrue(cur.Status.Conditions, string(jobset.JobSetSuspended))).To(gomega.BeFalse())
+							var found *jobset.ReplicatedJobStatus
+							for i := range cur.Status.ReplicatedJobsStatus {
+								if cur.Status.ReplicatedJobsStatus[i].Name == "replicated-job-b" {
+									found = &cur.Status.ReplicatedJobsStatus[i]
+									break
+								}
+							}
+							g.Expect(found).NotTo(gomega.BeNil())
+							g.Expect(found.Active).To(gomega.BeNumerically(">=", 1))
+						}, shortTimeout, interval).Should(gomega.Succeed())
+					},
+				},
+				{
+					jobSetUpdateFn: func(js *jobset.JobSet) {
+						removeForegroundDeletionFinalizers(js, testutil.NumExpectedJobs(js))
+					},
+					checkJobSetCondition: testutil.JobSetSuspended,
+					checkJobSetState: func(js *jobset.JobSet) {
+						matchJobSetReplicatedStatus(js, []jobset.ReplicatedJobStatus{
+							{
+								Name:      "replicated-job-b",
+								Active:    0,
+								Suspended: 3,
+							},
+							{
+								Name:      "replicated-job-a",
+								Active:    0,
+								Suspended: 1,
+							},
+						})
 					},
 				},
 			},

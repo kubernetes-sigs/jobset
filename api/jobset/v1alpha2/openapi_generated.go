@@ -862,7 +862,7 @@ func schema_jobset_api_jobset_v1alpha2_ReplicatedJobStatus(ref common.ReferenceC
 					},
 					"active": {
 						SchemaProps: spec.SchemaProps{
-							Description: "active is the number of child Jobs with at least 1 pod in a running or pending state which are not marked for deletion.",
+							Description: "active is the number of child Jobs with at least 1 pod in a running or pending state which are not marked for deletion, plus any child Jobs from a previous restart attempt that still have active or terminating pods.",
 							Default:     0,
 							Type:        []string{"integer"},
 							Format:      "int32",

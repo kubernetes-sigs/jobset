@@ -22168,7 +22168,8 @@ spec:
                     active:
                       description: |-
                         active is the number of child Jobs with at least 1 pod in a running or pending state
-                        which are not marked for deletion.
+                        which are not marked for deletion, plus any child Jobs from a previous restart attempt
+                        that still have active or terminating pods.
                       format: int32
                       type: integer
                     failed:
