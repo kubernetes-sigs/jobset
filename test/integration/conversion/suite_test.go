@@ -56,24 +56,22 @@ func TestConversion(t *testing.T) {
 	RunSpecs(t, "Conversion Suite")
 }
 
-// servedV1CRD returns the generated JobSet CRD with v1 served. The shipped CRD
-// keeps v1 unserved, so this lets the API server call the conversion webhook
-// in tests only. envtest adds the conversion webhook, pointing at the local
-// webhook server.
-func servedV1CRD() *apiextensionsv1.CustomResourceDefinition {
+// jobSetCRD returns the generated JobSet CRD, which serves v1 and v1alpha2.
+// envtest adds the conversion webhook, pointing at the local webhook server,
+// so the API server calls /convert for every v1 request.
+func jobSetCRD() *apiextensionsv1.CustomResourceDefinition {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "components", "crd", "bases", "jobset.x-k8s.io_jobsets.yaml"))
 	Expect(err).NotTo(HaveOccurred())
 	crd := &apiextensionsv1.CustomResourceDefinition{}
 	Expect(yaml.Unmarshal(data, crd)).To(Succeed())
 
-	served := false
-	for i := range crd.Spec.Versions {
-		if crd.Spec.Versions[i].Name == jobsetv1.GroupVersion.Version {
-			crd.Spec.Versions[i].Served = true
-			served = true
+	servesV1 := false
+	for _, v := range crd.Spec.Versions {
+		if v.Name == jobsetv1.GroupVersion.Version {
+			servesV1 = v.Served
 		}
 	}
-	Expect(served).To(BeTrue(), "CRD has no v1 version")
+	Expect(servesV1).To(BeTrue(), "CRD does not serve v1")
 	return crd
 }
 
@@ -83,7 +81,7 @@ var _ = BeforeSuite(func() {
 
 	By("bootstrapping test environment")
 	testEnv = &envtest.Environment{
-		CRDs: []*apiextensionsv1.CustomResourceDefinition{servedV1CRD()},
+		CRDs: []*apiextensionsv1.CustomResourceDefinition{jobSetCRD()},
 		WebhookInstallOptions: envtest.WebhookInstallOptions{
 			Paths: []string{filepath.Join("..", "..", "..", "config", "components", "webhook")},
 			// The JobSet conversion is registered with a converter instead of

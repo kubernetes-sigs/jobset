@@ -43,7 +43,7 @@ type JobSetSpecApplyConfiguration struct {
 	// the JobSet. If defined, an annotation will be added to all Jobs and pods with
 	// coordinator pod, which contains the stable network endpoint where the
 	// coordinator pod can be reached.
-	// jobset.sigs.k8s.io/coordinator=<pod hostname>.<headless service>
+	// `jobset.sigs.k8s.io/coordinator=<pod hostname>.<headless service>`
 	Coordinator *CoordinatorApplyConfiguration `json:"coordinator,omitempty"`
 	// managedBy is used to indicate the controller or entity that manages a JobSet.
 	// The built-in JobSet controller reconciles JobSets which don't have this

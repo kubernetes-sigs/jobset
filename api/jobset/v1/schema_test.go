@@ -49,13 +49,14 @@ func loadCRDVersions(t *testing.T) map[string]map[string]any {
 	return versions
 }
 
-// TestCRDVersions guards the v1 API until the conversion webhook exists: v1
-// must stay unserved and v1alpha2 must stay the served and storage version.
+// TestCRDVersions guards the served and storage versions: both v1 and v1alpha2
+// are served, and v1alpha2 stays the storage version until stored objects are
+// migrated to v1.
 func TestCRDVersions(t *testing.T) {
 	versions := loadCRDVersions(t)
 	v1, v1alpha2 := versions["v1"], versions["v1alpha2"]
 
-	assert.Equal(t, false, v1["served"], "v1 must not be served before the conversion webhook exists")
+	assert.Equal(t, true, v1["served"], "v1 must be served")
 	assert.Equal(t, false, v1["storage"], "v1 must not be the storage version")
 	assert.Equal(t, true, v1alpha2["served"], "v1alpha2 must remain served")
 	assert.Equal(t, true, v1alpha2["storage"], "v1alpha2 must remain the storage version")

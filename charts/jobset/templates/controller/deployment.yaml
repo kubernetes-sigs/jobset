@@ -39,6 +39,8 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
         jobset.x-k8s.io/config-hash: {{ include (print $.Template.BasePath "/controller/configmap.yaml") . | sha256sum }}
+        {{- /* The controller decides at startup whether to inject its CA into the CRD conversion webhook, so roll the Pods when the CRD changes. */}}
+        jobset.x-k8s.io/crd-hash: {{ include (print $.Template.BasePath "/crd/jobset.x-k8s.io_jobsets.yaml") . | sha256sum }}
     spec:
       containers:
       - name: controller

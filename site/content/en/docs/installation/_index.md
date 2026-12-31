@@ -63,6 +63,52 @@ helm install jobset oci://registry.k8s.io/jobset/charts/jobset \
 
 For more HELM configurations options, follow the [instructions](https://github.com/kubernetes-sigs/jobset/tree/main/charts/jobset).
 
+### Upgrading to a release that serves v1
+
+Starting with this release, the JobSet CRD serves `jobset.x-k8s.io/v1` next to `v1alpha2`, and
+every request through `v1` goes through the JobSet conversion webhook. `v1alpha2` stays the
+storage version, so existing JobSets are not rewritten. See
+[Migrating to the v1 API](/docs/tasks/migrate_to_v1/) for the field changes.
+
+Because `kubectl` uses `v1` by default, `kubectl get jobsets` fails while no JobSet controller Pod
+is ready to serve the webhook. The manifests and the Helm chart therefore run 2 controller replicas
+with a PodDisruptionBudget. Leader election keeps only one of them reconciling. Keep at least 2
+replicas if you override the default.
+
+Upgrade the controller and the CRD together, as `kubectl apply` of `manifests.yaml` and
+`helm upgrade` both do. To roll back to a release that does not serve `v1`, put back both the
+older controller and the older CRD. Nothing is stored as `v1`, so the older CRD accepts the
+existing objects, but clients that use `v1` stop working until you upgrade again.
+
+**Helm:** the chart now installs the CRD from `templates/` instead of `crds/`, so that Helm upgrades
+it and fills in the conversion webhook for the release. A CRD installed by an older chart is not
+owned by the release, and the first `helm upgrade` fails with an `invalid ownership metadata`
+error. Let the release adopt the CRD once before upgrading:
+
+```shell
+kubectl label crd jobsets.jobset.x-k8s.io app.kubernetes.io/managed-by=Helm --overwrite
+kubectl annotate crd jobsets.jobset.x-k8s.io \
+  meta.helm.sh/release-name=jobset \
+  meta.helm.sh/release-namespace=jobset-system --overwrite
+```
+
+Use your release name and namespace if they differ.
+
+The chart marks the CRD with `helm.sh/resource-policy: keep`, so Helm never deletes it, and with
+it every JobSet. Because older charts install the CRD from `crds/`, `helm rollback` to one of
+them puts back the older controller but leaves this CRD in place, still serving `v1` and sending
+conversions to the older controller, which was not built for `v1`. Put back the older CRD right
+after the rollback:
+
+```shell
+helm rollback jobset [REVISION] --namespace jobset-system
+helm show crds oci://registry.k8s.io/jobset/charts/jobset --version [OLD_VERSION] \
+  | kubectl replace -f -
+```
+
+`kubectl replace` also drops the Helm ownership metadata, so run the label and annotate commands
+above again before the next `helm upgrade`.
+
 ### Optional: Add metrics scraping for prometheus-operator
 
 If you are using [prometheus-operator](https://github.com/prometheus-operator/prometheus-operator)
@@ -147,6 +193,15 @@ To uninstall a released version of JobSet from your cluster by Helm, run the fol
 
 ```shell
 helm uninstall jobset --namespace jobset-system
+```
+
+The chart keeps the JobSet CRD on uninstall, so existing JobSets and their Jobs are not deleted.
+The kept CRD still points its conversion webhook at the uninstalled controller, so `v1` requests
+can fail until you install JobSet again with the same release name and namespace. To remove JobSet
+completely, delete the CRD, which also deletes every JobSet:
+
+```shell
+kubectl delete crd jobsets.jobset.x-k8s.io
 ```
 
 <!-- <\!-- Uncomment once we have component config setup -\-> -->

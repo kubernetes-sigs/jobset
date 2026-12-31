@@ -153,13 +153,14 @@ type JobSetSpec struct {
 	StartupPolicy *StartupPolicy `json:"startupPolicy,omitempty"`
 
 	// suspend suspends all running child Jobs when set to true.
+	// +optional
 	Suspend *bool `json:"suspend,omitempty"` //nolint
 
 	// coordinator can be used to assign a specific pod as the coordinator for
 	// the JobSet. If defined, an annotation will be added to all Jobs and pods with
 	// coordinator pod, which contains the stable network endpoint where the
 	// coordinator pod can be reached.
-	// jobset.sigs.k8s.io/coordinator=<pod hostname>.<headless service>
+	// `jobset.sigs.k8s.io/coordinator=<pod hostname>.<headless service>`
 	// +optional
 	Coordinator *Coordinator `json:"coordinator,omitempty"`
 
@@ -380,7 +381,7 @@ type ReplicatedJob struct {
 	Template batchv1.JobTemplateSpec `json:"template"`
 
 	// replicas is the number of jobs that will be created from this ReplicatedJob's template.
-	// Jobs names will be in the format: <jobSet.name>-<spec.replicatedJob.name>-<job-index>
+	// Jobs names will be in the format: `<jobSet.name>-<spec.replicatedJob.name>-<job-index>`
 	// +kubebuilder:default=1
 	// +kubebuilder:validation:Minimum=0
 	Replicas int32 `json:"replicas,omitempty"`
@@ -390,7 +391,7 @@ type ReplicatedJob struct {
 	// only after the referenced ReplicatedJobs reach their desired state.
 	// The Order of ReplicatedJobs is defined by their enumeration in the slice.
 	// Note, that the first ReplicatedJob in the slice cannot use the DependsOn API.
-	// Currently, only a single item is supported in the DependsOn list.
+	// Up to 5 earlier ReplicatedJobs can be listed, and the ReplicatedJob waits for all of them.
 	// If JobSet is suspended the all active ReplicatedJobs will be suspended. When JobSet is
 	// resumed the Job sequence starts again.
 	// This API is mutually exclusive with the StartupPolicy API.
@@ -429,7 +430,7 @@ const (
 type Network struct {
 	// enableDNSHostnames allows pods to be reached via their hostnames.
 	// Pods will be reachable using the fully qualified pod hostname:
-	// <jobSet.name>-<spec.replicatedJob.name>-<job-index>-<pod-index>.<subdomain>
+	// `<jobSet.name>-<spec.replicatedJob.name>-<job-index>-<pod-index>.<subdomain>`
 	// +optional
 	EnableDNSHostnames *bool `json:"enableDNSHostnames,omitempty"` //nolint
 
@@ -761,7 +762,7 @@ type VolumeClaimPolicy struct {
 	// volumeMount in one container or initContainer in at least one ReplicatedJob template.
 	// ReplicatedJob template must not have volumes with the same name as defined in this template.
 	// PVC template must not have the namespace parameter.
-	// Generated PVC naming convention: <claim-name>-<jobset-name>
+	// Generated PVC naming convention: `<claim-name>-<jobset-name>`
 	// Example: "model-cache-trainjob" (shared volume across all ReplicatedJobs).
 	// +kubebuilder:validation:MaxItems=50
 	// +optional

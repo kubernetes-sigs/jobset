@@ -22,7 +22,7 @@ package v1alpha2
 type NetworkApplyConfiguration struct {
 	// enableDNSHostnames allows pods to be reached via their hostnames.
 	// Pods will be reachable using the fully qualified pod hostname:
-	// <jobSet.name>-<spec.replicatedJob.name>-<job-index>-<pod-index>.<subdomain>
+	// `<jobSet.name>-<spec.replicatedJob.name>-<job-index>-<pod-index>.<subdomain>`
 	EnableDNSHostnames *bool `json:"enableDNSHostnames,omitempty"`
 	// subdomain is an explicit choice for a network subdomain name
 	// When set, any replicated job in the set is added to this network.

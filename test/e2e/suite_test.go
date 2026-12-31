@@ -26,6 +26,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 
+	jobsetv1 "sigs.k8s.io/jobset/api/jobset/v1"
+
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
 	"sigs.k8s.io/jobset/test/util"
 	//+kubebuilder:scaffold:imports
@@ -56,6 +58,9 @@ var _ = ginkgo.BeforeSuite(func() {
 	gomega.ExpectWithOffset(1, cfg).NotTo(gomega.BeNil())
 
 	err := jobset.AddToScheme(scheme.Scheme)
+	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
+
+	err = jobsetv1.AddToScheme(scheme.Scheme)
 	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
 
 	err = batchv1.AddToScheme(scheme.Scheme)

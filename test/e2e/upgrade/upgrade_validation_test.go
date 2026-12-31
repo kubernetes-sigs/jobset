@@ -14,17 +14,19 @@ limitations under the License.
 package upgrade
 
 import (
-	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -40,6 +42,7 @@ const (
 	upgradeTestNamespace = "jobset-upgrade-test"
 	completedJobSetName  = "upgrade-test-completed"
 	suspendedJobSetName  = "upgrade-test-suspended"
+	inOrderJobSetName    = "upgrade-test-in-order"
 )
 
 var jobSetCRDName = "jobsets." + jobset.GroupVersion.Group
@@ -96,22 +99,24 @@ var _ = ginkgo.Describe("Upgrade Validation", ginkgo.Ordered, func() {
 		}, timeout, interval).Should(gomega.Succeed())
 	})
 
-	ginkgo.It("should keep v1alpha2 as the served storage version", func() {
+	ginkgo.It("should serve v1 and keep v1alpha2 as the storage version", func() {
 		crd := &apiextensionsv1.CustomResourceDefinition{}
 		gomega.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: jobSetCRDName}, crd)).To(gomega.Succeed())
-		var v1alpha2 *apiextensionsv1.CustomResourceDefinitionVersion
-		for i := range crd.Spec.Versions {
-			if crd.Spec.Versions[i].Name == jobset.GroupVersion.Version {
-				v1alpha2 = &crd.Spec.Versions[i]
-			}
+		versions := map[string]apiextensionsv1.CustomResourceDefinitionVersion{}
+		for _, v := range crd.Spec.Versions {
+			versions[v.Name] = v
 		}
-		gomega.Expect(v1alpha2).NotTo(gomega.BeNil())
-		gomega.Expect(v1alpha2.Served).To(gomega.BeTrue())
-		gomega.Expect(v1alpha2.Storage).To(gomega.BeTrue())
+		gomega.Expect(versions).To(gomega.HaveKey(jobset.GroupVersion.Version))
+		gomega.Expect(versions).To(gomega.HaveKey(jobsetv1.GroupVersion.Version))
+		gomega.Expect(versions[jobset.GroupVersion.Version].Served).To(gomega.BeTrue())
+		gomega.Expect(versions[jobset.GroupVersion.Version].Storage).To(gomega.BeTrue())
+		gomega.Expect(versions[jobsetv1.GroupVersion.Version].Served).To(gomega.BeTrue())
+		gomega.Expect(versions[jobsetv1.GroupVersion.Version].Storage).To(gomega.BeFalse())
+		gomega.Expect(crd.Status.StoredVersions).To(gomega.Equal([]string{jobset.GroupVersion.Version}))
 	})
 
 	ginkgo.It("should read pre-existing JobSets without x509 errors", func() {
-		for _, name := range []string{completedJobSetName, suspendedJobSetName} {
+		for _, name := range []string{completedJobSetName, suspendedJobSetName, inOrderJobSetName} {
 			key := types.NamespacedName{Name: name, Namespace: upgradeTestNamespace}
 			gomega.Expect(k8sClient.Get(ctx, key, &jobset.JobSet{})).To(gomega.Succeed())
 		}
@@ -136,26 +141,28 @@ var _ = ginkgo.Describe("Upgrade Validation", ginkgo.Ordered, func() {
 	})
 
 	ginkgo.It("should have healthy controller manager pods", func() {
+		deployment := &appsv1.Deployment{}
+		gomega.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "jobset-controller-manager", Namespace: jobsetNS}, deployment)).To(gomega.Succeed())
 		podList := &corev1.PodList{}
 		listOpts := []client.ListOption{
 			client.InNamespace(jobsetNS),
-			client.MatchingLabels{"control-plane": "controller-manager"},
+			client.MatchingLabels(deployment.Spec.Selector.MatchLabels),
 		}
 		gomega.Expect(k8sClient.List(ctx, podList, listOpts...)).To(gomega.Succeed())
-		gomega.Expect(podList.Items).NotTo(gomega.BeEmpty())
+		// Pods from before the rollout can still be terminating.
+		pods := slices.DeleteFunc(podList.Items, func(pod corev1.Pod) bool { return pod.DeletionTimestamp != nil })
+		gomega.Expect(pods).To(gomega.HaveLen(int(ptr.Deref(deployment.Spec.Replicas, 1))))
 
-		for _, pod := range podList.Items {
+		for _, pod := range pods {
 			gomega.Expect(pod.Status.ContainerStatuses).NotTo(gomega.BeEmpty())
 			for _, containerStatus := range pod.Status.ContainerStatuses {
-				if containerStatus.Name == "manager" {
-					gomega.Expect(containerStatus.Ready).To(gomega.BeTrue(),
-						"Container %s in pod %s should be ready", containerStatus.Name, pod.Name)
-					ginkgo.GinkgoLogr.Info("Pod health check",
-						"pod", pod.Name,
-						"container", containerStatus.Name,
-						"restarts", containerStatus.RestartCount,
-						"ready", containerStatus.Ready)
-				}
+				gomega.Expect(containerStatus.Ready).To(gomega.BeTrue(),
+					"Container %s in pod %s should be ready", containerStatus.Name, pod.Name)
+				ginkgo.GinkgoLogr.Info("Pod health check",
+					"pod", pod.Name,
+					"container", containerStatus.Name,
+					"restarts", containerStatus.RestartCount,
+					"ready", containerStatus.Ready)
 			}
 		}
 	})
@@ -188,16 +195,10 @@ var _ = ginkgo.Describe("Upgrade Validation", ginkgo.Ordered, func() {
 		util.JobSetCompleted(ctx, k8sClient, js, timeout)
 	})
 
-	// v1 ships unserved, so the API server never calls the conversion webhook
-	// on a real upgrade yet. Serving v1 here exercises the conversion webhook
-	// through the CA injected on the upgraded cluster, against JobSets stored
-	// by the old release.
-	ginkgo.When("v1 is served", ginkgo.Ordered, func() {
-		ginkgo.BeforeAll(func() {
-			setV1Served(true)
-			ginkgo.DeferCleanup(func() { setV1Served(false) })
-		})
-
+	// The upgraded CRD serves v1, so these reads and writes go through the
+	// conversion webhook, with the CA injected on the upgraded cluster, against
+	// JobSets stored by the old release.
+	ginkgo.When("reading and writing through v1", func() {
 		ginkgo.It("should read JobSets created before the upgrade as v1", func() {
 			gomega.Eventually(func(g gomega.Gomega) {
 				jsList := &jobsetv1.JobSetList{}
@@ -210,6 +211,53 @@ var _ = ginkgo.Describe("Upgrade Validation", ginkgo.Ordered, func() {
 			gomega.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: completedJobSetName, Namespace: upgradeTestNamespace}, js)).To(gomega.Succeed())
 			gomega.Expect(js.Status.TerminalState).To(gomega.Equal(string(jobsetv1.JobSetComplete)))
 			gomega.Expect(apimeta.IsStatusConditionTrue(js.Status.Conditions, string(jobsetv1.JobSetComplete))).To(gomega.BeTrue())
+		})
+
+		ginkgo.It("should read a pre-upgrade InOrder JobSet as a dependsOn chain", func() {
+			js := &jobsetv1.JobSet{}
+			gomega.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: inOrderJobSetName, Namespace: upgradeTestNamespace}, js)).To(gomega.Succeed())
+
+			gomega.Expect(js.Spec.ReplicatedJobs).To(gomega.HaveLen(2))
+			gomega.Expect(js.Spec.ReplicatedJobs[0].DependsOn).To(gomega.BeEmpty())
+			gomega.Expect(js.Spec.ReplicatedJobs[1].DependsOn).To(gomega.Equal([]jobsetv1.DependsOn{{Name: "leader", Status: jobsetv1.DependencyReady}}))
+			gomega.Expect(js.Spec.FailurePolicy).NotTo(gomega.BeNil())
+			gomega.Expect(js.Spec.FailurePolicy.RestartPolicy).To(gomega.Equal(ptr.To(jobsetv1.BlockingRecreate)))
+			gomega.Expect(js.Spec.FailurePolicy.MaxRestarts).To(gomega.Equal(ptr.To[int32](1)))
+
+			ginkgo.By("Checking the per-ReplicatedJob status converts to complete")
+			gomega.Expect(js.Status.TerminalState).To(gomega.Equal(string(jobsetv1.JobSetComplete)))
+			complete := map[string]int32{}
+			for _, rjs := range js.Status.ReplicatedJobsStatus {
+				complete[rjs.Name] = rjs.Complete
+			}
+			gomega.Expect(complete).To(gomega.Equal(map[string]int32{"leader": 1, "workers": 2}))
+		})
+
+		ginkgo.It("should accept a v1 metadata update to a pre-upgrade InOrder JobSet", func() {
+			key := types.NamespacedName{Name: inOrderJobSetName, Namespace: upgradeTestNamespace}
+			// Retry only on conflicts, so a rejected update fails right away.
+			gomega.Expect(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+				js := &jobsetv1.JobSet{}
+				if err := k8sClient.Get(ctx, key, js); err != nil {
+					return err
+				}
+				if js.Labels == nil {
+					js.Labels = map[string]string{}
+				}
+				js.Labels["upgrade-test/updated-through"] = "v1"
+				return k8sClient.Update(ctx, js)
+			})).To(gomega.Succeed())
+
+			ginkgo.By("Checking how the update is stored")
+			// startupPolicy is deprecated and v1 does not restore it: a v1 write
+			// stores the Ready chain as dependsOn with AnyOrder.
+			stored := &jobset.JobSet{}
+			gomega.Expect(k8sClient.Get(ctx, key, stored)).To(gomega.Succeed())
+			gomega.Expect(stored.Labels).To(gomega.HaveKeyWithValue("upgrade-test/updated-through", "v1"))
+			gomega.Expect(stored.Spec.StartupPolicy).To(gomega.Equal(&jobset.StartupPolicy{StartupPolicyOrder: jobset.AnyOrder}))
+			gomega.Expect(stored.Spec.ReplicatedJobs[1].DependsOn).To(gomega.Equal([]jobset.DependsOn{{Name: "leader", Status: jobset.DependencyReady}}))
+			gomega.Expect(stored.Spec.FailurePolicy.RestartStrategy).To(gomega.Equal(jobset.BlockingRecreate))
+			gomega.Expect(stored.Status.TerminalState).To(gomega.Equal(string(jobset.JobSetCompleted)))
 		})
 
 		ginkgo.It("should run a JobSet created through v1", func() {
@@ -238,22 +286,4 @@ func newTestJobSet(name string) *jobset.JobSet {
 			Replicas(2).
 			Obj()).
 		Obj()
-}
-
-// setV1Served flips whether the JobSet CRD serves v1.
-func setV1Served(served bool) {
-	ginkgo.By(fmt.Sprintf("Setting v1 served to %t", served))
-	gomega.Eventually(func(g gomega.Gomega) {
-		crd := &apiextensionsv1.CustomResourceDefinition{}
-		g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: jobSetCRDName}, crd)).To(gomega.Succeed())
-		found := false
-		for i := range crd.Spec.Versions {
-			if crd.Spec.Versions[i].Name == jobsetv1.GroupVersion.Version {
-				crd.Spec.Versions[i].Served = served
-				found = true
-			}
-		}
-		g.Expect(found).To(gomega.BeTrue(), "CRD has no v1 version")
-		g.Expect(k8sClient.Update(ctx, crd)).To(gomega.Succeed())
-	}, timeout, interval).Should(gomega.Succeed())
 }

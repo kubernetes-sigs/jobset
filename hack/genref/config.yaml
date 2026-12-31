@@ -8,6 +8,10 @@ apis:
     title: JobSet API
     package: sigs.k8s.io/jobset
     path: api/jobset/v1alpha2
+  - name: jobset
+    title: JobSet API v1
+    package: sigs.k8s.io/jobset
+    path: api/jobset/v1
 
 externalPackages:
   - match: ^k8s\.io/(api|apimachinery/pkg/apis)/

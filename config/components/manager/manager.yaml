@@ -28,7 +28,9 @@ spec:
   selector:
     matchLabels:
       control-plane: controller-manager
-  replicas: 1
+  # Two replicas keep the webhooks, including the JobSet conversion webhook,
+  # available while one Pod restarts. Leader election keeps one active controller.
+  replicas: 2
   template:
     metadata:
       annotations:
