@@ -15,7 +15,9 @@ package cert
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -28,6 +30,7 @@ import (
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	config "sigs.k8s.io/jobset/api/config/v1alpha1"
@@ -151,20 +154,44 @@ func hasConversionWebhook(crd *apiextensionsv1.CustomResourceDefinition) bool {
 		conversion.Webhook.ClientConfig != nil
 }
 
+// newBootstrapManager creates the minimal manager that generates the webhook
+// certificates. It serves the health probe endpoints of the main manager, because
+// the kubelet can take longer to mount the certificates than the liveness probe
+// allows. The process is alive but not ready while it waits for them.
+func newBootstrapManager(kubeConfig *rest.Config, options ctrl.Options) (ctrl.Manager, error) {
+	mgr, err := ctrl.NewManager(kubeConfig, ctrl.Options{
+		Metrics:                metricsserver.Options{BindAddress: "0"},
+		HealthProbeBindAddress: options.HealthProbeBindAddress,
+		LivenessEndpointName:   options.LivenessEndpointName,
+		ReadinessEndpointName:  options.ReadinessEndpointName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create bootstrap manager: %w", err)
+	}
+	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
+		return nil, fmt.Errorf("set up bootstrap health check: %w", err)
+	}
+	if err := mgr.AddReadyzCheck("readyz", func(_ *http.Request) error {
+		return errors.New("certificates are not ready")
+	}); err != nil {
+		return nil, fmt.Errorf("set up bootstrap ready check: %w", err)
+	}
+	return mgr, nil
+}
+
 // BootstrapCerts creates a minimal manager to generate webhook certificates and
-// waits for them to be mounted before the main manager starts.
-func BootstrapCerts(ctx context.Context, kubeConfig *rest.Config, cfg config.Configuration) error {
+// waits for them to be mounted before the main manager starts. The options are
+// those of the main manager, which takes over the health probe endpoints once
+// this function returns.
+func BootstrapCerts(ctx context.Context, kubeConfig *rest.Config, cfg config.Configuration, options ctrl.Options) error {
 	namespace := getOperatorNamespace()
 	injectConversion, err := crdUsesConversionWebhook(ctx, kubeConfig)
 	if err != nil {
 		return fmt.Errorf("check CRD conversion webhook: %w", err)
 	}
-	bootstrapMgr, err := ctrl.NewManager(kubeConfig, ctrl.Options{
-		Metrics:                metricsserver.Options{BindAddress: "0"},
-		HealthProbeBindAddress: "0",
-	})
+	bootstrapMgr, err := newBootstrapManager(kubeConfig, options)
 	if err != nil {
-		return fmt.Errorf("create bootstrap manager: %w", err)
+		return err
 	}
 
 	certsReady := make(chan struct{})

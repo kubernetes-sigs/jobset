@@ -193,7 +193,7 @@ func main() {
 
 	ctx := ctrl.SetupSignalHandler()
 	if cfg.InternalCertManagement != nil && *cfg.InternalCertManagement.Enable {
-		if err = cert.BootstrapCerts(ctx, kubeConfig, cfg); err != nil {
+		if err = cert.BootstrapCerts(ctx, kubeConfig, cfg, options); err != nil {
 			setupLog.Error(err, "Unable to bootstrap cert rotation")
 			os.Exit(1)
 		}

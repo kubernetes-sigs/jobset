@@ -3,7 +3,10 @@ package cert
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	certrotator "github.com/open-policy-agent/cert-controller/pkg/rotator"
@@ -12,7 +15,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -225,5 +230,94 @@ func TestLookupConversionWebhook(t *testing.T) {
 				t.Fatalf("lookupConversionWebhook()=%v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestNewBootstrapManagerProbes checks that the process reports itself as alive,
+// but not ready, while it waits for the certificates, and that the health probe
+// address is free again for the main manager once the bootstrap manager stops.
+func TestNewBootstrapManagerProbes(t *testing.T) {
+	tests := map[string]struct {
+		livenessEndpointName  string
+		readinessEndpointName string
+		livenessPath          string
+		readinessPath         string
+	}{
+		"default endpoints": {
+			livenessPath:  "/healthz",
+			readinessPath: "/readyz",
+		},
+		"custom endpoints": {
+			livenessEndpointName:  "/live",
+			readinessEndpointName: "/ready",
+			livenessPath:          "/live",
+			readinessPath:         "/ready",
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("reserving a port: %v", err)
+			}
+			addr := listener.Addr().String()
+			if err := listener.Close(); err != nil {
+				t.Fatalf("releasing the port: %v", err)
+			}
+
+			// The API server is never contacted, because no controller is added.
+			mgr, err := newBootstrapManager(&rest.Config{Host: "http://127.0.0.1:1"}, ctrl.Options{
+				HealthProbeBindAddress: addr,
+				LivenessEndpointName:   tc.livenessEndpointName,
+				ReadinessEndpointName:  tc.readinessEndpointName,
+			})
+			if err != nil {
+				t.Fatalf("newBootstrapManager() error: %v", err)
+			}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			stopped := make(chan error, 1)
+			go func() { stopped <- mgr.Start(ctx) }()
+
+			if got := waitForStatus(t, "http://"+addr+tc.livenessPath); got != http.StatusOK {
+				t.Errorf("liveness status = %d, want %d", got, http.StatusOK)
+			}
+			if got := waitForStatus(t, "http://"+addr+tc.readinessPath); got != http.StatusInternalServerError {
+				t.Errorf("readiness status = %d, want %d", got, http.StatusInternalServerError)
+			}
+
+			cancel()
+			if err := <-stopped; err != nil {
+				t.Fatalf("bootstrap manager stopped with error: %v", err)
+			}
+			listener, err = net.Listen("tcp", addr)
+			if err != nil {
+				t.Fatalf("health probe address is still in use after the bootstrap manager stopped: %v", err)
+			}
+			_ = listener.Close()
+		})
+	}
+}
+
+// waitForStatus returns the status code of the first response from url.
+func waitForStatus(t *testing.T, url string) int {
+	t.Helper()
+	httpClient := &http.Client{
+		Timeout:   time.Second,
+		Transport: &http.Transport{DisableKeepAlives: true},
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		resp, err := httpClient.Get(url)
+		if err == nil {
+			_ = resp.Body.Close()
+			return resp.StatusCode
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no response from %s: %v", url, err)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
