@@ -28,6 +28,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/klog/v2/ktesting"
 	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
@@ -482,11 +483,21 @@ func TestExecuteActiveDeadlinePolicyIncrementsMetric(t *testing.T) {
 
 	before := testutil.ToFloat64(metrics.ActiveDeadlineExceededTotal.WithLabelValues(name, ns))
 
-	r := &JobSetReconciler{clock: clocktesting.NewFakeClock(time.Now())}
+	scheme := adlsScheme()
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(js).
+		WithStatusSubresource(&jobset.JobSet{}).
+		Build()
+	r := &JobSetReconciler{Client: c, Scheme: scheme, Record: events.NewFakeRecorder(8), clock: clocktesting.NewFakeClock(time.Now())}
 	armed, remaining := r.activeDeadlineRemaining(js)
 	require.True(t, armed && remaining <= 0, "expected an armed, expired deadline")
-	require.NoError(t, r.failJobSetOnActiveDeadline(ctx, js, &childJobs{}, &statusUpdateOpts{}))
+	opts := &statusUpdateOpts{}
+	require.NoError(t, r.failJobSetOnActiveDeadline(ctx, js, &childJobs{}, opts))
+	require.Equal(t, before, testutil.ToFloat64(metrics.ActiveDeadlineExceededTotal.WithLabelValues(name, ns)),
+		"metric must not move before the Failed status is persisted")
 
+	require.NoError(t, r.updateJobSetStatus(ctx, js, opts))
 	after := testutil.ToFloat64(metrics.ActiveDeadlineExceededTotal.WithLabelValues(name, ns))
 	require.Equal(t, before+1, after, "expected active_deadline_exceeded_total to increment by 1")
 }

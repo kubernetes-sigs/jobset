@@ -130,6 +130,7 @@ func (r *JobSetReconciler) failJobSetOnActiveDeadline(ctx context.Context, js *j
 	msg := fmt.Sprintf("JobSet was active for longer than the specified deadline of %d seconds", adls)
 	log.V(2).Info("JobSet active deadline exceeded, failing JobSet", "activeDeadlineSeconds", adls)
 	setJobSetFailedCondition(js, constants.DeadlineExceededReason, msg, updateStatusOpts)
-	metrics.JobSetActiveDeadlineExceeded(js.Name, js.Namespace)
+	name, namespace := js.Name, js.Namespace
+	enqueueMetric(updateStatusOpts, func() { metrics.JobSetActiveDeadlineExceeded(name, namespace) })
 	return nil
 }
