@@ -104,7 +104,19 @@ PING network-jobset-workers-0-1.example (10.6.2.28): 56 data bytes
 --- network-jobset-workers-0-1.example ping statistics ---
 ```
 
-## 5. Follower pods rejected with "follower pod node selector not set"
+## 5. Controller loops on AlreadyExists for an existing child Job
+
+**Symptom**:
+JobSet controller logs repeatedly show `AlreadyExists` when creating a child Job that already exists in the cluster.
+
+**Cause**:
+With the alpha `JobSetScopedResourceCache` feature gate enabled (the default), the controller only caches Pods and Jobs labeled `jobset.sigs.k8s.io/jobset-name`. If that label is removed from a child Job, the controller treats the Job as missing and tries to recreate it.
+
+**Solution**:
+1. Restore `jobset.sigs.k8s.io/jobset-name=<JobSet name>` on the child Job (and on Pod templates/Pods if needed).
+2. Or disable the gate temporarily via the manager `Configuration` `featureGates` map: `JobSetScopedResourceCache: false`.
+
+## 6. Follower pods rejected with "follower pod node selector not set"
 
 **Symptom**:
 When creating a JobSet, you see `FailedCreate` events for follower pods with the message:
