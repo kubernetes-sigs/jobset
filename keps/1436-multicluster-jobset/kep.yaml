@@ -1,0 +1,26 @@
+title: MultiCluster JobSet
+kep-number: 1436
+authors:
+  - "@payjain"
+status: provisional
+creation-date: 2026-12-18
+reviewers:
+  - "@kannon92"
+  - "@andreyvelich"
+  - "@JesseStutler"
+approvers:
+  - "@kannon92"
+  - "@andreyvelich"
+see-also:
+  - "https://github.com/kubernetes-sigs/kueue/tree/main/keps/693-multikueue"
+  - "https://github.com/kubernetes/enhancements/tree/master/keps/sig-multicluster/1645-multi-cluster-services-api"
+  - "https://github.com/kubernetes/enhancements/tree/master/keps/sig-multicluster/4322-cluster-inventory"
+replaces:
+  - "NA"
+stage: alpha
+latest-milestone: "TBD"
+milestone:
+  alpha: "TBD"
+feature-gates:
+  - name: MultiClusterJobSet
+disable-supported: true
