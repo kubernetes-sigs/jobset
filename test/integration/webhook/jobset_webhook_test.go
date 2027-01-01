@@ -24,12 +24,14 @@ import (
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
 	"sigs.k8s.io/jobset/pkg/features"
@@ -1219,3 +1221,142 @@ func makeElasticCoordinatorJobSet(name string, ns *corev1.Namespace) *testing.Jo
 		ReplicatedJob(makeReplicatedJob("rjob-a")).
 		ReplicatedJob(makeReplicatedJob("rjob-b"))
 }
+
+var _ = ginkgo.Describe("jobset webhook top-level gang elastic scaling", ginkgo.Serial, func() {
+	podCountLimitErr := fmt.Sprintf("the total represented pod count across all replicatedJobs must not exceed %d when top-level gang scheduling is used", math.MaxInt32)
+
+	var ns *corev1.Namespace
+
+	ginkgo.BeforeEach(func() {
+		features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.ElasticJobSet, true)
+		features.SetFeatureGateDuringTest(ginkgo.GinkgoTB(), features.JobSetWorkloadAwareSchedulingAPI, true)
+
+		ns = &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: "test-gang-ns-",
+			},
+		}
+		gomega.Expect(k8sClient.Create(ctx, ns)).To(gomega.Succeed())
+		gomega.Eventually(func() error {
+			return k8sClient.Get(ctx, types.NamespacedName{Name: ns.Name}, ns)
+		}, timeout, interval).Should(gomega.Succeed())
+	})
+
+	ginkgo.AfterEach(func() {
+		gomega.Expect(util.DeleteNamespace(ctx, k8sClient, ns)).Should(gomega.Succeed())
+	})
+
+	rjob := func(name string, replicas, parallelism int32) jobset.ReplicatedJob {
+		return testing.MakeReplicatedJob(name).
+			Replicas(replicas).
+			Job(testing.MakeJobTemplate("job", ns.Name).
+				PodSpec(testing.TestPodSpec).
+				CompletionMode(batchv1.IndexedCompletion).
+				Parallelism(parallelism).
+				Completions(parallelism).Obj()).
+			Obj()
+	}
+
+	gangJobSet := func(name string, rjobs ...jobset.ReplicatedJob) *jobset.JobSet {
+		w := testing.MakeJobSet(name, ns.Name)
+		for _, rj := range rjobs {
+			w = w.ReplicatedJob(rj)
+		}
+		js := w.Obj()
+		// Empty spec.scheduling defaults to a single top-level gang PodGroup.
+		js.Spec.Scheduling = &jobset.JobSetScheduling{}
+		return js
+	}
+
+	// overLimitJobSet returns a top-level gang JobSet with 3 ReplicatedJobs of
+	// MaxInt32 replicas each, totaling (3 * MaxInt32 * parallelism) pods plus
+	// any extra ReplicatedJobs.
+	overLimitJobSet := func(name string, parallelism int32, extra ...jobset.ReplicatedJob) *jobset.JobSet {
+		rjobs := []jobset.ReplicatedJob{
+			rjob("rj-0", math.MaxInt32, parallelism),
+			rjob("rj-1", math.MaxInt32, parallelism),
+			rjob("rj-2", math.MaxInt32, parallelism),
+		}
+		return gangJobSet(name, append(rjobs, extra...)...)
+	}
+
+	// seedOverLimitJobSet persists an over-limit JobSet by temporarily excluding
+	// only this test's namespace from vjobset.kb.io on create, then restores the
+	// webhook and confirms it is active before returning.
+	seedOverLimitJobSet := func(js *jobset.JobSet) *jobset.JobSet {
+		var vwc admissionregistrationv1.ValidatingWebhookConfiguration
+		gomega.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "validating-webhook-configuration"}, &vwc)).To(gomega.Succeed())
+		idx := -1
+		for i, wh := range vwc.Webhooks {
+			if wh.Name == "vjobset.kb.io" {
+				idx = i
+				break
+			}
+		}
+		gomega.Expect(idx).To(gomega.BeNumerically(">=", 0), "expected vjobset.kb.io webhook")
+		origSelector := vwc.Webhooks[idx].NamespaceSelector.DeepCopy()
+
+		setSelector := func(sel *metav1.LabelSelector) error {
+			var cur admissionregistrationv1.ValidatingWebhookConfiguration
+			if err := k8sClient.Get(ctx, types.NamespacedName{Name: vwc.Name}, &cur); err != nil {
+				return err
+			}
+			cur.Webhooks[idx].NamespaceSelector = sel.DeepCopy()
+			return k8sClient.Update(ctx, &cur)
+		}
+		ginkgo.DeferCleanup(func() {
+			gomega.Eventually(func() error { return setSelector(origSelector) }, timeout, interval).Should(gomega.Succeed())
+		})
+
+		excludeNS := &metav1.LabelSelector{
+			MatchExpressions: []metav1.LabelSelectorRequirement{{
+				Key:      corev1.LabelMetadataName,
+				Operator: metav1.LabelSelectorOpNotIn,
+				Values:   []string{ns.Name},
+			}},
+		}
+		gomega.Eventually(func() error { return setSelector(excludeNS) }, timeout, interval).Should(gomega.Succeed())
+		gomega.Eventually(func() error { return k8sClient.Create(ctx, js.DeepCopy()) }, timeout, interval).Should(gomega.Succeed())
+		gomega.Eventually(func() error { return setSelector(origSelector) }, timeout, interval).Should(gomega.Succeed())
+
+		probe := gangJobSet("probe-active", rjob("rj-0", math.MaxInt32, 2))
+		gomega.Eventually(func() error {
+			return k8sClient.Create(ctx, probe.DeepCopy(), client.DryRunAll)
+		}, timeout, interval).Should(gomega.MatchError(gomega.ContainSubstring("the product of replicas and parallelism must not exceed")))
+
+		var fetched jobset.JobSet
+		gomega.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: js.Name, Namespace: js.Namespace}, &fetched)).To(gomega.Succeed())
+		return &fetched
+	}
+
+	ginkgo.It("allows partially scaling down an over-limit JobSet", func() {
+		js := seedOverLimitJobSet(overLimitJobSet("scale-down", math.MaxInt32))
+		// Lowering parallelism to 1 reduces the total from (3 * MaxInt32 * MaxInt32)
+		// to (3 * MaxInt32), which still exceeds MaxInt32.
+		for i := range js.Spec.ReplicatedJobs {
+			js.Spec.ReplicatedJobs[i].Template.Spec.Parallelism = ptr.To[int32](1)
+			js.Spec.ReplicatedJobs[i].Template.Spec.Completions = ptr.To[int32](1)
+		}
+		gomega.Expect(k8sClient.Update(ctx, js)).To(gomega.Succeed())
+	})
+
+	ginkgo.It("rejects scaling up an over-limit JobSet", func() {
+		js := seedOverLimitJobSet(overLimitJobSet("scale-up", math.MaxInt32, rjob("small", 1, 1)))
+		last := len(js.Spec.ReplicatedJobs) - 1
+		js.Spec.ReplicatedJobs[last].Template.Spec.Parallelism = ptr.To[int32](2)
+		js.Spec.ReplicatedJobs[last].Template.Spec.Completions = ptr.To[int32](2)
+		gomega.Expect(k8sClient.Update(ctx, js)).To(gomega.MatchError(gomega.ContainSubstring(podCountLimitErr)))
+	})
+
+	ginkgo.It("rejects scaling up over the limit", func() {
+		js := gangJobSet("grow-over-max", rjob("rj-0", 20000, 2), rjob("rj-1", 20000, 2))
+		gomega.Expect(k8sClient.Create(ctx, js)).To(gomega.Succeed())
+		gomega.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: js.Name, Namespace: js.Namespace}, js)).To(gomega.Succeed())
+
+		for i := range js.Spec.ReplicatedJobs {
+			js.Spec.ReplicatedJobs[i].Template.Spec.Parallelism = ptr.To[int32](60000)
+			js.Spec.ReplicatedJobs[i].Template.Spec.Completions = ptr.To[int32](60000)
+		}
+		gomega.Expect(k8sClient.Update(ctx, js)).To(gomega.MatchError(gomega.ContainSubstring(podCountLimitErr)))
+	})
+})

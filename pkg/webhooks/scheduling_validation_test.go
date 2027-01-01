@@ -80,13 +80,13 @@ func TestSchedulingRejectsTotalPodCountOverflow(t *testing.T) {
 	ctx := context.Background()
 
 	// A top-level gang PodGroup's minCount is the sum of every ReplicatedJob's
-	// pod count. Each per-RJ product is <= MaxInt32 (so the per-RJ check passes),
-	// but their sum overflows int32 and must be rejected rather than saturated.
-	makeJS := func(name string, perRJParallelism int32, rjCount int) *jobset.JobSet {
+	// pod count (replicas * parallelism). When that sum exceeds int32, admission
+	// must reject it rather than capping or truncating it.
+	makeJS := func(name string, perRJReplicas, perRJParallelism int32, rjCount int) *jobset.JobSet {
 		js := &jobset.JobSet{ObjectMeta: metav1.ObjectMeta{Name: name}}
 		for i := 0; i < rjCount; i++ {
 			js.Spec.ReplicatedJobs = append(js.Spec.ReplicatedJobs, jobset.ReplicatedJob{
-				Name: fmt.Sprintf("rj-%d", i), GroupName: "default", Replicas: 1,
+				Name: fmt.Sprintf("rj-%d", i), GroupName: "default", Replicas: perRJReplicas,
 				Template: batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Parallelism: ptr.To(perRJParallelism), Template: *TestPodTemplate.DeepCopy()}},
 			})
 		}
@@ -95,14 +95,14 @@ func TestSchedulingRejectsTotalPodCountOverflow(t *testing.T) {
 	}
 
 	t.Run("total within int32 is accepted", func(t *testing.T) {
-		js := makeJS("total-ok", 1000, 2)
+		js := makeJS("total-ok", 1, 1000, 2)
 		require.NoError(t, webhook.Default(ctx, js))
 		_, err := webhook.ValidateCreate(ctx, js)
 		require.NoError(t, err)
 	})
 
 	t.Run("total exceeding int32 is rejected", func(t *testing.T) {
-		js := makeJS("total-overflow", math.MaxInt32, 2)
+		js := makeJS("total-overflow", math.MaxInt32, math.MaxInt32, 11)
 		require.NoError(t, webhook.Default(ctx, js))
 		_, err := webhook.ValidateCreate(ctx, js)
 		require.Error(t, err)
